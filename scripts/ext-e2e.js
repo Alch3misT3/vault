@@ -20,6 +20,7 @@ const TEST_HOST = 'local.vault.app.smoke';
 
 module.exports = async function extE2E({ area, code, check, shotsDir, wait, master, pipe, hostExe, test, win, js, waitFor, relock }) {
   const srcDir = path.join(__dirname, '..', 'browser-extension');
+  const secrets = []; // passwords made during the run (searched for on disk at the end)
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vault-e2e-'));
   const profile = path.join(tmp, 'profile');
   const extDir = path.join(tmp, 'extension');
@@ -41,7 +42,10 @@ module.exports = async function extE2E({ area, code, check, shotsDir, wait, mast
   const extId = nh.extensionId(path.join(extDir, 'manifest.json'));
   await nh.register({ dir: hostDir, exe: cmd, extId, name: TEST_HOST, browsers: 'edge' });
 
+  const pages = require('./ext-e2e-pages');
+  const shop = await pages.prepare();
   const edge = spawn(EDGE, [
+    ...shop.flags,
     `--user-data-dir=${profile}`, `--load-extension=${extDir}`, `--disable-extensions-except=${extDir}`,
     `--remote-debugging-port=${DBG}`, '--no-first-run', '--no-default-browser-check', '--disable-features=msEdgeSidebar',
     ...(area ? [`--window-position=${area.x + 80},${area.y + 80}`, '--window-size=1280,900'] : []), 'about:blank',
@@ -120,13 +124,19 @@ module.exports = async function extE2E({ area, code, check, shotsDir, wait, mast
       <script>window.events = 0; for (const el of document.querySelectorAll('input')) el.addEventListener('input', () => window.events++);</script>`;
     await pg.send('Page.navigate', { url: 'data:text/html,' + encodeURIComponent(html) });
     await pg.until("!!document.getElementById('p')");
-    const fillSrc = fs.readFileSync(path.join(srcDir, 'vault-client.js'), 'utf8').match(/function fillPage[\s\S]*?\n  }\n/)[0];
-    const codeSrc = fs.readFileSync(path.join(srcDir, 'vault-client.js'), 'utf8').match(/function fillCodeInPage[\s\S]*?\n  }\n/)[0];
+    const vcSrc = fs.readFileSync(path.join(srcDir, 'vault-client.js'), 'utf8');
+    const fillSrc = vcSrc.match(/function fillPage[\s\S]*?\r?\n  }\r?\n/)[0];
+    const codeSrc = vcSrc.match(/function fillCodeInPage[\s\S]*?\r?\n  }\r?\n/)[0];
     const res = await pg.evaluate(`(${fillSrc})('dev-user', 'gh-Pa55-word')`);
     const vals = await pg.evaluate("[document.getElementById('u').value, document.getElementById('p').value, document.querySelector('[name=search]').value, window.events]");
     check('[browser] fill puts user name and password in the right boxes', res && res.filled === 2 && vals[0] === 'dev-user' && vals[1] === 'gh-Pa55-word' && vals[2] === '' && vals[3] >= 2, JSON.stringify(vals));
     const cres = await pg.evaluate(`(${codeSrc})('123456')`);
     check('[browser] 2FA code goes into the one-time-code box', cres && cres.filled === 1 && (await pg.evaluate("document.getElementById('c').value")) === '123456');
+
+    // 4b. The in-page helper on a real sign-up and sign-in (a small shop on this PC).
+    if (shop.ok) secrets.push(...(await pages.run({ pg, sw: pop, origin: shop.origin, check, wait, js, waitFor, master, relock })));
+    else check('[page] openssl found, so the test shop can run (install Git for Windows)', false);
+    if (process.env.VAULT_E2E_PAGES_ONLY) { pg.ws.close(); pop.ws.close(); return secrets; }
 
     // 5. webauthn.io: a passkey kept in Vault.
     const user = 'vault-e2e-' + Math.random().toString(36).slice(2, 10);
@@ -191,9 +201,11 @@ module.exports = async function extE2E({ area, code, check, shotsDir, wait, mast
   } catch (err) {
     check('[browser] browser test crashed', false, err && err.stack);
   } finally {
+    pages.stop();
     try { edge.kill(); } catch {}
     await wait(800);
     await nh.unregister({ name: TEST_HOST, browsers: 'edge' });
     try { fs.rmSync(tmp, { recursive: true, force: true }); } catch {}
   }
+  return secrets;
 };

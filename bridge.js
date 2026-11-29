@@ -61,7 +61,8 @@ function siteOf(hostname) {
 }
 
 module.exports = function createBridge(o) {
-  // o: { app, safeStorage, prefs, setPref, sessionItems, unlock, isUnlocked, exists, copy, otp, links, nodeHmac, onActivity, onChange, log }
+  // o: { app, safeStorage, prefs, setPref, sessionItems, unlock, isUnlocked, exists, copy, otp, links, nodeHmac, onActivity, onChange, log,
+  //      showWindow, saveLogin, mailModes, mailAddresses, newAddress }
   let server = null;
   let failed = false;
   const pipe = o.pipeName || nh.pipeName();
@@ -112,6 +113,72 @@ module.exports = function createBridge(o) {
     return out.slice(0, 50);
   }
 
+  // The page the browser says a request came from: https, or a site on this PC (http://localhost).
+  function tabSite(url) {
+    let u;
+    try { u = new URL(String(url || '')); } catch { return null; }
+    const local = u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+    if (u.protocol !== 'https:' && !local) return null;
+    return { site: siteOf(u.hostname), host: u.hostname.replace(/^www\./, ''), origin: u.origin };
+  }
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const liveItems = () => (o.sessionItems() || []).filter((x) => !x.deletedAt);
+  const forSite = (site) => liveItems().filter((x) => itemSites(x).includes(site));
+
+  // What to offer under a sign-in or sign-up field: this site's logins, the user's own email
+  // addresses (the ones they sign up with most), and the private-address kinds that are set up.
+  function suggest(tab) {
+    const logins = forSite(tab.site).filter((x) => x.username || x.password)
+      .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
+      .slice(0, 8).map((x) => ({ id: x.id, title: x.title || tab.host, username: x.username || '' }));
+    const made = new Set((o.mailAddresses ? o.mailAddresses() : []).map(norm));
+    const counts = new Map();
+    for (const x of liveItems()) {
+      const u = String(x.username || '').trim();
+      if (!EMAIL.test(u) || made.has(norm(u))) continue;
+      const c = counts.get(norm(u)) || { address: u, n: 0, last: 0 };
+      c.n++; c.last = Math.max(c.last, x.updatedAt || 0);
+      counts.set(norm(u), c);
+    }
+    const emails = [...counts.values()].sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 5).map((c) => c.address);
+    return { site: tab.host, logins, emails, private: o.mailModes ? o.mailModes() : { modes: [], setup: false }, wallet: walletMenu() };
+  }
+
+  // Cards and addresses for checkout forms: names and a short summary for the menu (never a card
+  // number or code); the full entry only when the user picks one.
+  const WALLET_KEYS = { card: ['holder', 'number', 'exp', 'cvc'], address: ['fullName', 'company', 'street', 'street2', 'city', 'region', 'postcode', 'country', 'phone', 'email'] };
+  const walletList = () => (o.wallet ? o.wallet() : []).filter((e) => e && WALLET_KEYS[e.wtype]);
+  function brandOf(num) {
+    const n = String(num || '').replace(/\D/g, '');
+    if (!n) return '';
+    if (/^4/.test(n)) return 'Visa';
+    if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(n)) return 'Mastercard';
+    if (/^3[47]/.test(n)) return 'American Express';
+    if (/^(5018|5020|5038|56|57|58|6304|6759|676[1-3])/.test(n)) return 'Maestro';
+    if (/^6(011|5|4[4-9])/.test(n)) return 'Discover';
+    return 'Card';
+  }
+  function walletMenu() {
+    return walletList().map((e) => {
+      const last4 = String(e.number || '').replace(/\D/g, '').slice(-4);
+      const summary = e.wtype === 'card'
+        ? [last4 ? `${brandOf(e.number)} •••• ${last4}` : '', e.exp].filter(Boolean).join(' · ')
+        : [e.street, e.city].filter(Boolean).join(', ') || e.fullName || '';
+      return { id: e.id, type: e.wtype, name: String(e.name || (e.wtype === 'card' ? 'Card' : 'Address')).slice(0, 80), summary };
+    });
+  }
+
+  // After a form was sent: is this login new, already saved, or a new password for a saved account?
+  function checkLogin(tab, username, password) {
+    const same = forSite(tab.site);
+    const u = norm(username);
+    const hit = same.find((x) => norm(x.username) === u) || (!u && same.length === 1 ? same[0] : null);
+    if (!hit) return { status: password ? 'new' : 'skip', site: tab.host };
+    if (hit.password === password) return { status: 'saved', id: hit.id, site: tab.host };
+    return { status: 'update', id: hit.id, title: hit.title || tab.host, site: tab.host, changing: !!(hit.pending && hit.pending.value === password) };
+  }
+
   async function handle(msg, client) {
     const unlocked = o.isUnlocked();
     if (msg.type === 'status') return { unlocked, exists: o.exists(), version: o.app.getVersion() };
@@ -125,12 +192,46 @@ module.exports = function createBridge(o) {
       return o.passkeyRequest({ op: msg.op, origin: msg.origin, options: msg.options, requestId: String(msg.requestId || ''), browser: client ? client.name : 'Browser' });
     }
     if (msg.type === 'passkey-cancel' && o.passkeyCancel) { o.passkeyCancel(String(msg.requestId || '')); return { ok: true }; }
+    // "Unlock Vault" / "Set up private addresses" from a page: bring Vault's window up.
+    if (msg.type === 'show') { if (o.showWindow) o.showWindow((msg.what === 'mail-setup' || msg.what === 'wallet') && unlocked ? msg.what : null); return { ok: true }; }
     if (!unlocked) return { locked: true };
     o.onActivity();
     if (msg.type === 'list') return { items: listFor(msg.url, msg.query) };
+    if (msg.type === 'suggest' || msg.type === 'check-login' || msg.type === 'save-login' || msg.type === 'new-address' || msg.type === 'wallet-fill') {
+      const tab = tabSite(msg.url);
+      if (!tab) return { error: 'site' };
+      if (msg.type === 'suggest') return suggest(tab);
+      if (msg.type === 'wallet-fill') {
+        const e = walletList().find((x) => x.id === msg.id);
+        if (!e) return { error: 'missing' };
+        return { type: e.wtype, ...Object.fromEntries(WALLET_KEYS[e.wtype].map((k) => [k, String(e[k] || '')])) };
+      }
+      const username = String(msg.username || '').trim().slice(0, 256);
+      const password = typeof msg.password === 'string' ? msg.password.slice(0, 512) : '';
+      if (msg.type === 'check-login') return checkLogin(tab, username, password);
+      if (msg.type === 'new-address') {
+        if (!o.newAddress) return { error: 'not-set-up' };
+        return o.newAddress({ mode: String(msg.mode || ''), service: msg.service ? String(msg.service) : undefined, host: tab.host });
+      }
+      // save-login: a new account for this site, or a new password for one of its accounts.
+      if (!password || !o.saveLogin) return { error: 'bad' };
+      let id = null;
+      if (msg.id) {
+        const target = forSite(tab.site).find((x) => x.id === msg.id);
+        if (!target) return { error: 'site' };
+        id = target.id;
+      }
+      return o.saveLogin({ id, host: tab.host, origin: tab.origin, username, password, browser: client ? client.name : 'Browser' });
+    }
     const it = (o.sessionItems() || []).find((x) => x.id === msg.id && !x.deletedAt);
     if (!it) return { error: 'missing' };
     if (msg.type === 'login') return { username: it.username || '', password: it.password || '' };
+    // Filling from the page itself: only an account saved for the page's own site.
+    if (msg.type === 'fill-login') {
+      const tab = tabSite(msg.url);
+      if (!tab || !itemSites(it).includes(tab.site)) return { error: 'site' };
+      return { username: it.username || '', password: it.password || '' };
+    }
     // A password change in progress: the current and the new password, only for the account's own site.
     if (msg.type === 'change-login') {
       if (!(it.pending && it.pending.value)) return { error: 'no-change' };

@@ -444,6 +444,30 @@ module.exports = async function smoke({ app, win, nativeTheme, vaultPath, opened
       const srch = await VC.rpc('list', { url: 'https://example.org/', query: 'git' });
       check('extension search finds GitHub', srch.items.length === 1 && srch.items[0].title === 'GitHub' && srch.items[0].hasCode && !srch.items[0].match);
       check('lists never include passwords', !JSON.stringify([lst, gl, srch]).includes('gh-Pa55-word'));
+
+      // Wallet: cards and addresses (the app, and what the extension may see)
+      extraSecrets.push(...(await require('./smoke-wallet')({ js, wait, waitFor, shot, check, clipboard, VC })));
+
+      // The in-page helper: suggestions, filling only on the account's own site, saving from the page.
+      const sug = await VC.rpc('suggest', { url: 'https://www.netflix.com/login' });
+      check('page helper: suggests the site’s logins', sug.logins && sug.logins.length === 1 && sug.logins[0].title === 'Netflix' && !JSON.stringify(sug).includes('gh-Pa55-word'), JSON.stringify(sug).slice(0, 300));
+      check('page helper: suggests your own email addresses', Array.isArray(sug.emails) && sug.emails.length > 0 && sug.emails.every((e) => /^[^@\s]+@[^@\s]+$/.test(e)), JSON.stringify(sug.emails));
+      const nfId = sug.logins[0].id;
+      check('page helper: fills on the account’s own site', !!(await VC.rpc('fill-login', { id: nfId, url: 'https://www.netflix.com/login' })).password);
+      check('page helper: never fills a look-alike site', (await VC.rpc('fill-login', { id: nfId, url: 'https://netflix.com.login-help.example/' })).error === 'site');
+      check('page helper: plain http pages get nothing', (await VC.rpc('suggest', { url: 'http://www.netflix.com/' })).error === 'site');
+      const shopUrl = 'https://www.shop.example/signup';
+      check('page helper: a login it doesn’t know is new', (await VC.rpc('check-login', { url: shopUrl, username: 'new@me.example', password: 'Shop-pass-1' })).status === 'new');
+      const sv1 = await VC.rpc('save-login', { url: shopUrl, username: 'new@me.example', password: 'Shop-pass-1' });
+      check('page helper: Save adds the account in Vault', sv1.ok && (await js(`window.__vaultState.items.some((x) => x.id === ${JSON.stringify(sv1.id)} && x.title === 'shop.example' && x.username === 'new@me.example' && x.website === 'https://www.shop.example' && x.password === 'Shop-pass-1')`)), JSON.stringify(sv1));
+      check('page helper: a saved login isn’t offered again', (await VC.rpc('check-login', { url: 'https://shop.example/login', username: 'NEW@me.example', password: 'Shop-pass-1' })).status === 'saved');
+      const ck2 = await VC.rpc('check-login', { url: 'https://shop.example/login', username: 'new@me.example', password: 'Shop-pass-2' });
+      check('page helper: a new password for it is an update', ck2.status === 'update' && ck2.id === sv1.id);
+      check('page helper: never updates another site’s account', (await VC.rpc('save-login', { url: 'https://other.example/', username: 'x', password: 'y', id: sv1.id })).error === 'site');
+      const sv2 = await VC.rpc('save-login', { url: 'https://shop.example/login', username: 'new@me.example', password: 'Shop-pass-2', id: sv1.id });
+      check('page helper: Update keeps the old password in the history', sv2.ok && (await js(`(() => { const x = window.__vaultState.items.find((i) => i.id === ${JSON.stringify(sv1.id)}); return x.password === 'Shop-pass-2' && x.history[0].value === 'Shop-pass-1'; })()`)));
+      await js(`(async () => { window.__vaultState.items = window.__vaultState.items.filter((x) => x.id !== ${JSON.stringify(sv1.id)}); await persist(); render(); })()`);
+      extraSecrets.push('Shop-pass-1', 'Shop-pass-2');
       const login = await VC.rpc('login', { id: srch.items[0].id });
       check('extension gets the login to fill', login.username === 'dev-user' && login.password === 'gh-Pa55-word');
       const cd = await VC.rpc('code', { id: srch.items[0].id });
@@ -477,7 +501,7 @@ module.exports = async function smoke({ app, win, nativeTheme, vaultPath, opened
       // Optional: the same in a real Edge window, incl. webauthn.io (VAULT_EXT_E2E=1 npm run smoke).
       if (process.env.VAULT_EXT_E2E) {
         const { code: code2 } = bridge.startPairing();
-        await require('./ext-e2e')({ area: test.testWorkArea(), code: code2, check, shotsDir: shots, wait, master: MASTER, pipe: bridge.state().pipe, hostExe, test, win, js, waitFor, relock });
+        extraSecrets.push(...(await require('./ext-e2e')({ area: test.testWorkArea(), code: code2, check, shotsDir: shots, wait, master: MASTER, pipe: bridge.state().pipe, hostExe, test, win, js, waitFor, relock })));
         for (const c of bridge.clients()) if (c.id !== store.clientId) bridge.remove(c.id);
         bridge.cancelPairing();
       }

@@ -64,6 +64,7 @@ Vault isn't code-signed yet, so Windows may say *"Windows protected your PC"* th
 - **Real site logos** on every account, fetched from each site itself (never through Google or another icon service) and stored encrypted with your vault. The background behind an open account takes the logo's colour. Turn it off in ••• → Download Site Logos.
 - Liquid Glass light and motion: light follows the pointer across glass, buttons squish when pressed, glass menus with full keyboard control. With Windows "Show animations" off, only short fades remain.
 - **Unlock with a passkey** instead of typing the master password: your phone (QR code, Bluetooth on), Windows Hello PIN or a USB security key. Add or remove them in ••• → Unlock With Passkey.
+- **Wallet: cards and addresses**: keep as many payment cards and addresses as you like, each with its own name (Home, Work 1, Business Visa…) that you can change any time. Click any line to copy it (a card number copies as digits only and is cleared from the clipboard after 30 seconds, like a password); **Copy Address** copies the whole address. Card numbers are checked as you save them, so a mistyped digit is caught. They're kept inside the encrypted vault, apart from your accounts.
 - **Passkeys for websites**: with the browser extension, Vault can save a site's passkey and sign you in with it (a **Passkeys** view lists them). Vault asks you to confirm every time; **Use Another Device** keeps the browser's own passkey options.
 - Light and dark mode, keyboard shortcuts, right-click menus
 
@@ -76,9 +77,18 @@ Fill logins and use passkeys in Chrome, Edge, Brave or Firefox. The extension ke
    **Firefox:** open `about:debugging#/runtime/this-firefox` and choose **Load Temporary Add-on…** (pick `manifest.json`). Firefox forgets it on restart unless the extension is signed by Mozilla.
 3. Click the Vault icon in the browser toolbar and paste the code Vault shows.
 
-Then click the Vault icon on any login page (or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) to fill it. When a site offers a passkey, Vault's own window asks you to confirm (unlocking first if needed). The extension folder is refreshed when Vault updates; the browser picks up the new version when it restarts.
+Click a user name or password box on any https site and Vault shows a small menu under it:
+
+- **Signing in:** this site's saved logins. Pick one and Vault fills the user name and the password.
+- **Signing up:** your own email addresses (the ones you use most), and a new **throwaway**, **hidden** or **own-domain** address if you set those up in Vault. A new-password box offers a **strong password** and fills its confirmation box too.
+- **Checkout:** click a card number box and Vault offers your cards (name and last 4 digits); pick one and it fills the number, the name on the card, the expiry and the security code. Click an address box and it offers your addresses by name, then fills every line, including the country list. The page gets a card only when you pick it.
+- **After you sign in or sign up**, Vault asks **Save this login?**, or **Update the password?** when a saved account now has a different one (the old one goes into its history). It only asks once the site took the form: a sign-in the site turns down is never offered. **Never for This Site** stops asking there. If Vault is locked, **Unlock Vault** saves it as soon as it's unlocked.
+
+You can also click the Vault icon (or press <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>L</kbd>) to fill a login. Tip: turn off the browser's own "Offer to save passwords" so only one of them asks. When a site offers a passkey, Vault's own window asks you to confirm (unlocking first if needed). The extension folder is refreshed when Vault updates; the browser picks up the new version when it restarts.
 
 How it stays private: the extension reaches Vault through **native messaging**. The browser starts Vault's small relay program (`vault-native-host.exe`), and only for the Vault extension (its id is the only one allowed). The relay passes the messages over a named pipe that only your Windows user can open: there is no network port. On top of that, pairing uses a one-time code shown in Vault, and every message is encrypted (AES-256-GCM) with a key made from that code, time-stamped and single-use. The pairing key is stored with Windows DPAPI. Remove a browser any time in Connect a Browser.
+
+The in-page menu lives in a closed shadow root, so the page's own scripts can't read your email addresses or logins, and it reacts only to real clicks and key presses. A login is filled only into a page of its own site: the extension sends Vault the page's address as the browser reports it (never as the page claims), and Vault checks it against the account's site again. A sent password waits in the browser's memory (never on disk) for at most 3 minutes, until you answer.
 
 Passkeys for websites: the extension catches `navigator.credentials.create()` / `get()` on https pages and hands the request to Vault, together with the page's origin as the browser reports it (never as the page claims). Vault refuses anything that isn't https, or whose rpId isn't the page's own domain or a parent domain of it (checked against the Public Suffix List, so e.g. `github.io` can't be claimed). It makes an ES256 key, stores it encrypted in the vault (site, account, user handle, credential id, private key, sign counter, date), and signs inside the app; the extension only receives the finished WebAuthn response.
 

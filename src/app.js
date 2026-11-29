@@ -7,6 +7,7 @@ const api = window.vault;
 const state = {
   items: [],
   sitePasskeys: [], // passkeys saved for websites (names and dates only)
+  wallet: [],        // cards and addresses (src/wallet.js), shown in the Wallet view
   selectedId: null,
   query: '',
   mode: 'view',      // 'view' | 'edit' | 'new'
@@ -31,6 +32,7 @@ const VIEWS = [
   { id: 'security', label: 'Security', icon: 'i-shield', empty: ['All clear', 'No weak, reused or very old passwords.'] },
   { id: 'deleted', label: 'Deleted', icon: 'i-trash', empty: ['Nothing deleted', `Deleted accounts stay here for ${BIN_DAYS} days so you can recover them.`] },
   { id: 'passkeys', label: 'Passkeys', icon: 'i-key', empty: ['No passkeys', 'When a site offers a passkey in Chrome or Edge, Vault can save it here (Vault browser extension).'] },
+  { id: 'wallet', label: 'Wallet', icon: 'i-card', empty: ['No cards or addresses', 'Add one with the + button. The Vault extension fills them on checkout pages.'] },
   { id: 'mail', label: 'Mail', icon: 'i-mail', empty: ['No mail yet', ''] },
 ];
 // The Mail view shows once generated email addresses are set up.
@@ -76,6 +78,7 @@ function hashColor(item) {
 }
 // The site's real colour: from its logo, else the known brand colour, else a stable pick.
 function tileColor(item) {
+  if (item.wallet || item.wtype) return walletColor(item.wallet || item);
   const lg = logoOf(item);
   return (lg && lg.color) || window.brandColor(item) || hashColor(item);
 }
@@ -103,6 +106,7 @@ function tintColor(item) {
 }
 
 function tile(item, big) {
+  if (item.wallet || item.wtype) return walletTile(item, big);
   const name = (item.title || item.website || '?').trim();
   const domain = domainOf(item);
   const lg = logoOf(item);
@@ -152,7 +156,7 @@ async function setLogos(on) {
 }
 api.onLogos(applyLogos);
 const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
-const current = () => state.items.find((x) => x.id === state.selectedId) || state.sitePasskeys.find((x) => x.id === state.selectedId) || null;
+const current = () => state.items.find((x) => x.id === state.selectedId) || state.sitePasskeys.find((x) => x.id === state.selectedId) || state.wallet.find((x) => x.id === state.selectedId) || null;
 const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
 let toastTimer;
@@ -344,7 +348,7 @@ async function showLock() {
   // Secrets leave memory at once; the window then sinks away before the lock card rises.
   state.breach = new Map(); state.ui = { changeQueue: null, emailChange: null }; state.tool = null; state.changeAwait = null;
   if (typeof mail !== 'undefined') Object.assign(mail, { st: null, messages: [], openId: null, current: null });
-  state.items = []; state.sitePasskeys = []; state.selectedId = null; state.draft = null; state.mode = 'view'; state.reveal.clear(); state.query = ''; state.view = 'all'; state.showHistory = false;
+  state.items = []; state.sitePasskeys = []; state.wallet = []; state.selectedId = null; state.draft = null; state.mode = 'view'; state.reveal.clear(); state.query = ''; state.view = 'all'; state.showHistory = false;
   logos.map.clear();
   window.fx.closeMenu();
   const appEl = $('#app');
@@ -469,6 +473,7 @@ function unlocked(items) {
   render();
   requestLogos();
   loadSitePasskeys().then(() => { if (!$('#app').hidden) renderList(); });
+  loadWallet().then(() => { if (!$('#app').hidden && state.view === 'wallet') render(); });
   loadVaultExtras();
   loadMail();
   $('#q').focus();
@@ -491,6 +496,7 @@ function inView() {
   const v = state.view;
   if (v === 'deleted') return state.items.filter((i) => i.deletedAt).sort((a, b) => b.deletedAt - a.deletedAt);
   if (v === 'passkeys') return state.sitePasskeys.slice().sort(byTitle);
+  if (v === 'wallet') return walletSorted();
   const items = live();
   if (v === 'favorites') return items.filter((i) => i.favorite);
   if (v === 'codes') return items.filter((i) => otpOf(i));
@@ -506,7 +512,7 @@ function matches() {
   const q = state.query.trim().toLowerCase();
   if (!q) return inView().map((it) => ({ it, score: 0 }));
   // Search always looks through every account (or the whole bin, when that's open).
-  const pool = state.view === 'deleted' || state.view === 'passkeys' ? inView() : live();
+  const pool = state.view === 'deleted' || state.view === 'passkeys' || state.view === 'wallet' ? inView() : live();
   const terms = q.split(/\s+/);
   const out = [];
   for (const it of pool) {
@@ -547,6 +553,7 @@ function renderViews() {
     security: hm.size,
     deleted: state.items.length - items.length,
     passkeys: state.sitePasskeys.length,
+    wallet: state.wallet.length,
     mail: typeof mail !== 'undefined' ? mail.messages.length : 0,
   };
   const views = $('#views');
@@ -603,6 +610,7 @@ async function setView(id) {
 
 function rowSub(it) {
   if (it.passkey) return it.username || 'Passkey';
+  if (it.wallet) return it.username;
   if (it.pending && !it.deletedAt) return h('span', { class: 'pending-sub' }, 'Changing password');
   if (state.view === 'deleted') {
     const days = Math.max(0, BIN_DAYS - Math.floor((Date.now() - it.deletedAt) / DAY));
@@ -627,7 +635,7 @@ function stacks(res) {
   const out = [];
   const byKey = new Map();
   for (const { it } of res) {
-    const key = state.view === 'codes' ? 'id:' + it.id : stackKey(it);
+    const key = state.view === 'codes' || state.view === 'wallet' ? 'id:' + it.id : stackKey(it);
     let g = byKey.get(key);
     if (!g) { g = { key, items: [] }; byKey.set(key, g); out.push(g); }
     g.items.push(it);
@@ -641,7 +649,7 @@ function stacks(res) {
 const isOpen = (g) => !!state.query.trim() || state.openGroups.has(g.key);
 // The accounts in the order the list shows them (a stack keeps its accounts together).
 const listOrder = () => stacks(matches()).flatMap((g) => g.items);
-const findItem = (id) => state.items.find((x) => x.id === id) || state.sitePasskeys.find((x) => x.id === id);
+const findItem = (id) => state.items.find((x) => x.id === id) || state.sitePasskeys.find((x) => x.id === id) || state.wallet.find((x) => x.id === id);
 // The selected account's row, or the closed stack that holds it.
 function selectedRowEl() {
   const row = document.getElementById('row-' + state.selectedId);
@@ -704,6 +712,7 @@ function renderList() {
   $('#qClear').hidden = !state.query;
   $('#listMeta').textContent = q ? `${res.length} ${res.length === 1 ? 'Result' : 'Results'}`
     : state.view === 'deleted' && counts.deleted ? `Recently Deleted · removed after ${BIN_DAYS} days`
+    : v.id === 'wallet' ? walletCountText(res.map((r) => r.it))
     : `${v.id === 'all' ? '' : v.label + ' · '}${res.length} ${res.length === 1 ? 'Account' : 'Accounts'}`;
 
   const groups = stacks(res);
@@ -772,6 +781,7 @@ function renderDetail() {
   const d = $('#detail');
   const it = current();
   setTint(state.mode !== 'view' ? state.draft : it);
+  if (state.mode === 'wedit' || state.mode === 'wnew') return d.replaceChildren(...walletEditView());
   if (state.mode === 'edit' || state.mode === 'new') return d.replaceChildren(...editView());
   if (state.tool === 'email') { lastShownId = null; return d.replaceChildren(...emailToolView()); }
   if (state.tool === 'message') { lastShownId = null; setTint(null); return d.replaceChildren(...messageView()); }
@@ -779,6 +789,7 @@ function renderDetail() {
   if (state.tool === 'queue-done' && state.ui.changeQueue) { lastShownId = null; return d.replaceChildren(...queueDoneView()); }
   if (!it) return d.replaceChildren(h('div', { class: 'detail-bar drag' }), blankView());
   if (it.passkey) { lastShownId = it.id; return d.replaceChildren(...passkeyDetail(it)); }
+  if (it.wallet) { lastShownId = it.id; return d.replaceChildren(...walletDetail(it)); }
   const fly = state.flyTile && lastShownId !== it.id;
   state.flyTile = false;
   d.replaceChildren(...detailView(it));
@@ -786,6 +797,14 @@ function renderDetail() {
 }
 
 function blankView() {
+  if (state.view === 'wallet') {
+    return h('div', { class: 'blank' }, h('div', {},
+      h('h2', {}, state.wallet.length ? 'Nothing selected' : 'Cards and addresses'),
+      h('p', {}, state.wallet.length ? 'Pick a card or an address from the list.' : 'Keep as many as you like, each with its own name. Copy any line with a click, and the Vault extension fills them on checkout pages.'),
+      h('div', { class: 'blank-actions' },
+        h('button', { class: 'btn-secondary', onclick: () => walletNew('address') }, 'New Address'),
+        h('button', { class: 'btn-primary', onclick: () => walletNew('card') }, 'New Card'))));
+  }
   if (state.items.length) {
     return h('div', { class: 'blank' }, h('div', {},
       h('h2', {}, 'No account selected'),
@@ -941,6 +960,7 @@ function startNew() {
 }
 function startEdit(it) {
   if (!it) return;
+  if (it.wallet) return walletEdit(it);
   state.mode = 'edit';
   state.draft = JSON.parse(JSON.stringify(it));
   state.draft._showPw = false;
@@ -949,6 +969,7 @@ function startEdit(it) {
 }
 function isDirty() {
   if (state.mode === 'view' || !state.draft) return false;
+  if (state.mode === 'wedit' || state.mode === 'wnew') return walletDirty();
   const clean = (x) => JSON.stringify({ ...x, _showPw: undefined });
   if (state.mode === 'new') return clean(state.draft) !== clean({ ...blankDraft(), id: state.draft.id, createdAt: state.draft.createdAt, updatedAt: state.draft.updatedAt });
   return clean(state.draft) !== clean(current());
@@ -961,6 +982,7 @@ async function cancelEdit() {
   return true;
 }
 async function saveEdit() {
+  if (state.mode === 'wedit' || state.mode === 'wnew') return walletSave();
   const d = state.draft;
   d.title = d.title.trim(); d.website = d.website.trim(); d.username = d.username.trim();
   if (!d.title && d.website) { const u = window.hostOf(d.website); if (u) d.title = u.hostname.replace(/^www\./, ''); }
@@ -1143,6 +1165,7 @@ async function updateItem(it, patch, msg) {
 
 async function deleteItem(it) {
   if (it && it.passkey) return deletePasskey(it);
+  if (it && it.wallet) return deleteWallet(it);
   if (!it || it.deletedAt) return it && purgeItem(it);
   const ok = await confirmAlert(`Delete “${it.title}”?`, `It moves to Recently Deleted, where you can recover it for ${BIN_DAYS} days.`, 'Delete', true);
   if (!ok) return;
@@ -1174,6 +1197,10 @@ function toggleFavorite(it) {
 
 // Right-click (or the Menu key / Shift+F10) on an account. Items that can't be used are left out.
 async function rowMenu(it, e) {
+  if (it.wallet) {
+    if (state.mode === 'view' && state.selectedId !== it.id) await select(it.id);
+    return walletRowMenu(it, e && e.clientX ? e : { clientX: 0, clientY: 0 });
+  }
   if (it.passkey) {
     if (state.mode === 'view' && state.selectedId !== it.id) await select(it.id);
     const pick = await window.fx.menu([{ label: 'Open Website', value: 'open' }, 'sep', { label: 'Delete Passkey…', value: 'delete', danger: true }],
@@ -1377,6 +1404,7 @@ function handleCommand(cmd) {
   if (cmd === 'check-updates') manualUpdateCheck();
   if (cmd === 'generator') generatorFlow(false);
   if (cmd === 'browser') browserFlow();
+  if (cmd === 'wallet') setView('wallet');
   if (cmd && cmd.startsWith('view:')) setView(cmd.slice(5));
 }
 
@@ -1510,6 +1538,42 @@ async function browserFlow(reopen) {
   dlg.addEventListener('close', () => api.bridgeCancel(), { once: true });
 }
 api.onBridge(renderBrowsers);
+
+// ---------- a login saved from the browser (the extension asked, the user chose Save) ----------
+// Vault already checked that the site matches. A new password for an account goes through the same
+// path as a save here: the old one moves to the history, and a pending change is finished.
+api.onBrowserSave(async (reqId, req) => {
+  const reply = (r) => api.browserSaved(reqId, r);
+  if ($('#app').hidden || !req || typeof req.password !== 'string' || !req.password) return reply({ error: 'locked' });
+  const now = Date.now();
+  const before = state.items;
+  const old = req.id ? before.find((x) => x.id === req.id && !x.deletedAt) : null;
+  if (req.id && !old) return reply({ error: 'missing' });
+  let it;
+  if (old) {
+    it = { ...old, password: req.password, updatedAt: now };
+    if (old.password !== req.password) {
+      it.pwChangedAt = now;
+      if (old.password) it.history = addHistory(old.history, { value: old.password, changedAt: now });
+    }
+    if (!old.username && req.username) it.username = req.username;
+    if (old.pending) delete it.pending; // the site took a new password, so the change is done
+  } else {
+    const title = String(req.host || '').replace(/^(accounts?|login|signin|signup|auth|id|secure|my|sso|www)\.(?=[^.]+\.[^.]+)/, '');
+    it = { ...blankDraft(), title, website: req.origin, username: req.username || '', password: req.password, pwChangedAt: now };
+  }
+  // A private address made for this sign-up belongs to the new account now.
+  const addr = (mail.st && mail.st.addresses || []).find((a) => !a.entryId && a.address.toLowerCase() === (it.username || '').toLowerCase());
+  if (addr && !it.mailAddr) it.mailAddr = { id: addr.id, mode: addr.mode, service: addr.service };
+  state.items = (old ? before.map((x) => (x.id === it.id ? it : x)) : [...before, it]).sort(byTitle);
+  if (!(await persist())) { state.items = before; return reply({ error: 'save' }); }
+  if (addr) mailApi('link', addr.id, it.id).then(loadMail);
+  if (state.mode === 'view') render();
+  toast(old ? `New password saved for ${it.title}` : `Saved ${it.title} from ${req.browser || 'the browser'}`);
+  if (state.changeAwait && state.changeAwait.id === it.id) state.changeAwait = null;
+  refreshBreaches();
+  reply({ ok: true, id: it.id, title: it.title });
+});
 
 // ---------- change master password ----------
 async function changePwFlow() {
@@ -1730,8 +1794,9 @@ document.addEventListener('keydown', (e) => {
     if (state.query) { $('#q').value = ''; state.query = ''; renderList(); renderDetail(); $('#q').focus(); return; }
   }
   if (editing) return;
-  if (ctrl && !e.shiftKey && /^[1-7]$/.test(e.key)) { e.preventDefault(); const v = shownViews()[+e.key - 1]; if (v) setView(v.id); return; }
+  if (ctrl && !e.shiftKey && /^[1-9]$/.test(e.key)) { e.preventDefault(); const v = shownViews()[+e.key - 1]; if (v) setView(v.id); return; }
   if (it && it.passkey && ctrl && /^[deuc]$/i.test(e.key)) { e.preventDefault(); return; } // nothing to edit, star or copy
+  if (it && it.wallet && ctrl && /^[duc]$/i.test(e.key)) { e.preventDefault(); return; }
   if (ctrl && e.key.toLowerCase() === 'd' && it) { e.preventDefault(); toggleFavorite(it); return; }
   if (ctrl && e.key.toLowerCase() === 'e' && it && !it.deletedAt) { e.preventDefault(); startEdit(it); return; }
   if (ctrl && e.key.toLowerCase() === 'o' && it) { e.preventDefault(); const l = window.loginLink(it); if (l) openLink(l.url); return; }
@@ -1763,7 +1828,10 @@ $('#pw1').addEventListener('input', updateLockUI);
 $('#pw2').addEventListener('input', updateLockUI);
 $('#q').addEventListener('input', (e) => { state.query = e.target.value; renderList(); if (state.mode === 'view') renderDetail(); });
 $('#qClear').addEventListener('click', () => { $('#q').value = ''; state.query = ''; render(); $('#q').focus(); });
-$('#addBtn').addEventListener('click', async () => { if (state.mode === 'view' || (await cancelEdit())) startNew(); });
+$('#addBtn').addEventListener('click', async (e) => {
+  if (state.view === 'wallet') return walletAdd(e.currentTarget);
+  if (state.mode === 'view' || (await cancelEdit())) startNew();
+});
 $('#lockBtn').addEventListener('click', lockNow);
 $('#moreBtn').addEventListener('click', moreMenu);
 $('#moreBtn').addEventListener('keydown', (e) => { if (e.key === 'ArrowDown') { e.preventDefault(); moreMenu({ detail: 0 }); } });

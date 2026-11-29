@@ -1007,3 +1007,23 @@ kbd { font: 500 11px var(--font); padding: 1px 6px; border-radius: 5px; border: 
 @media (prefers-reduced-motion: reduce) {
   .welcome-page, .welcome-page.before { transform: none; transition: opacity .15s, visibility 0s .15s; }
 }
+
+/* ---------- Wallet: cards and addresses ---------- */
+.tile.wallet-tile svg { width: 56%; height: 56%; }
+.tile.big.wallet-tile svg { width: 50%; height: 50%; }
+.pay-card {
+  --card: #3a3f4b;
+  position: relative; margin: 4px 16px 20px; width: min(340px, calc(100% - 32px)); aspect-ratio: 1.586; border-radius: 16px; padding: 18px 20px;
+  display: flex; flex-direction: column; justify-content: space-between; color: #fff; overflow: hidden;
+  background:
+    radial-gradient(120% 90% at 100% 0%, color-mix(in srgb, var(--card) 55%, #fff) 0%, transparent 60%),
+    linear-gradient(150deg, color-mix(in srgb, var(--card) 85%, #fff) 0%, var(--card) 55%, color-mix(in srgb, var(--card) 80%, #000) 100%);
+  box-shadow: 0 18px 36px -16px color-mix(in srgb, var(--card) 80%, transparent), inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 0 0 0.5px rgba(0, 0, 0, 0.2);
+}
+.pay-top { display: flex; justify-content: space-between; align-items: center; }
+.pay-chip { width: 34px; height: 25px; border-radius: 5px; background: linear-gradient(135deg, #f3dd9a, #c9a54d); box-shadow: inset 0 0 0 0.5px rgba(0, 0, 0, 0.25); }
+.pay-brand { font-weight: 700; font-size: 15px; letter-spacing: 0.01em; opacity: 0.95; }
+.pay-num { font: 500 18px/1 ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; letter-spacing: 0.08em; text-shadow: 0 1px 1px rgba(0, 0, 0, 0.25); }
+.pay-bottom { display: flex; justify-content: space-between; font-size: 12px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; opacity: 0.92; gap: 12px; }
+.pay-bottom span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mono-row .f-value, .in.mono { font-family: ui-monospace, "SF Mono", "Cascadia Mono", Consolas, monospace; letter-spacing: 0.02em; }

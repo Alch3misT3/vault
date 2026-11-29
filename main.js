@@ -225,7 +225,7 @@ async function openChangePage(id) {
 
 // Small settings that belong to the vault, not to this PC (queue and checklist progress, breach
 // results), saved inside the encrypted vault next to the accounts as they are on disk.
-const UI_KEYS = ['changeQueue', 'emailChange'];
+const UI_KEYS = ['changeQueue', 'emailChange', 'wallet']; // wallet: cards and addresses
 function saveExtra(patch) {
   const items = sessionItems();
   if (!session || !items) return false;
@@ -1084,11 +1084,61 @@ function setupBridge() {
     onActivity: () => { activity(); send('activity'); },
     onChange: () => send('bridge', bridgeState()),
     passkeyRequest, passkeyCancel,
+    showWindow: (what) => { showMain(); if (what) send('menu', what); },
+    saveLogin: browserSaveLogin,
+    mailModes, mailAddresses: () => (MAIL && session ? MAIL.publicState().addresses.map((a) => a.address) : []),
+    newAddress: browserNewAddress,
+    wallet: () => (session && session.extra && session.extra.ui && Array.isArray(session.extra.ui.wallet) ? session.extra.ui.wallet : []),
     pipeName: SMOKE ? 'vault-browser-smoke-' + process.pid : undefined,
     log: (m) => logUpdate('[browser] ' + m), // fixed messages only, never request contents
   });
   bridge.start();
 }
+// ---- Saving and suggesting from the page (the extension's in-page helper) ----
+// The window owns the account list (it saves the whole list), so a login sent from the browser is
+// handed to it and saved there, with the same history and checks as a save made in the window.
+const browserSaves = new Map(); // reqId -> resolve
+function browserSaveLogin(req) {
+  if (!win || win.isDestroyed()) return { error: 'window' };
+  return new Promise((resolve) => {
+    const reqId = crypto.randomBytes(8).toString('hex');
+    const timer = setTimeout(() => { browserSaves.delete(reqId); resolve({ error: 'timeout' }); }, 15000);
+    browserSaves.set(reqId, (r) => { clearTimeout(timer); resolve(r); });
+    send('browser-save', reqId, req);
+  });
+}
+handle('browser:saved', (_e, reqId, r) => {
+  const done = browserSaves.get(String(reqId));
+  if (!done) return false;
+  browserSaves.delete(String(reqId));
+  done(r && typeof r === 'object' ? { ok: !!r.ok, id: r.id ? String(r.id) : undefined, title: r.title ? String(r.title) : undefined, error: r.error ? String(r.error) : undefined } : { error: 'failed' });
+  return true;
+});
+// The private-address kinds that are set up, with the names the window uses for them.
+function mailModes() {
+  if (!MAIL || !session || session.v1) return { modes: [], setup: false };
+  const r = MAIL.modesReady();
+  const st = MAIL.publicState();
+  const modes = [];
+  if (r.temp) modes.push({ mode: 'temp', label: 'Throwaway address', sub: 'A one-time inbox · its mail shows up in Vault' });
+  for (const k of r.alias) modes.push({ mode: 'alias', service: k, label: 'Hidden address', sub: (st.alias.services[k] || {}).name + ' forwards it to your inbox' });
+  if (r.domain) modes.push({ mode: 'domain', label: 'New address on ' + st.domain.zone, sub: 'Your own domain · its mail shows up in Vault' });
+  return { modes, setup: true };
+}
+async function browserNewAddress({ mode, service, host }) {
+  if (!MAIL || !session) return { error: 'locked' };
+  activity();
+  try {
+    const a = await MAIL.create({ mode, service, site: host, host });
+    MAIL.restart();
+    send('mail', MAIL.publicState());
+    return { address: a.address };
+  } catch (err) {
+    logUpdate('[browser] new address failed: ' + ((err && err.code) || (err && err.name)));
+    return { error: (err && err.code) || 'failed' };
+  }
+}
+
 const bridgeState = () => (bridge ? { ...bridge.state(), clients: bridge.clients() } : { clients: [] });
 
 // The extension's files, copied to a fixed folder the browser can load (and refreshed on updates).

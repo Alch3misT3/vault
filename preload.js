@@ -51,6 +51,8 @@ contextBridge.exposeInMainWorld('vault', {
   bridgeRemove: (id) => ipcRenderer.invoke('bridge:remove', id),
   bridgeFolder: () => ipcRenderer.invoke('bridge:folder'),
   onBridge: (fn) => ipcRenderer.on('bridge', (_e, st) => fn(st)),
+  onBrowserSave: (fn) => ipcRenderer.on('browser-save', (_e, reqId, req) => fn(reqId, req)),
+  browserSaved: (reqId, r) => ipcRenderer.invoke('browser:saved', reqId, r),
   onActivity: (fn) => ipcRenderer.on('activity', () => fn()),
   // Generated email addresses and their mail: one entry point, a fixed list of operations.
   mail: (op, ...args) => (MAIL_OPS.includes(op) ? ipcRenderer.invoke('mail:' + op, ...args) : Promise.resolve(null)),

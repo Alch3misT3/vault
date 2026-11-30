@@ -36,6 +36,10 @@
     return { challenge: b64u(pk.challenge), rpId: pk.rpId, allowCredentials: creds(pk.allowCredentials), userVerification: pk.userVerification };
   }
 
+  // Own properties that pages may overwrite, like the browser's own objects allow (GitHub's webauthn
+  // library sets `credential.toJSON = …` on the result; a read-only property made that throw).
+  const props = (o) => Object.fromEntries(Object.entries(o).map(([k, value]) => [k, { value, writable: true, configurable: true, enumerable: typeof value !== 'function' }]));
+
   // A response object that behaves like the browser's own PublicKeyCredential.
   function credential(j, op) {
     const r = j.response;
@@ -43,29 +47,28 @@
     if (op === 'create') {
       resp = Object.create(AuthenticatorAttestationResponse.prototype);
       const cd = unb64u(r.clientDataJSON); const att = unb64u(r.attestationObject); const ad = unb64u(r.authenticatorData); const pub = unb64u(r.publicKey);
-      Object.defineProperties(resp, {
-        clientDataJSON: { value: cd, enumerable: true }, attestationObject: { value: att, enumerable: true },
-        getTransports: { value: () => r.transports.slice() }, getAuthenticatorData: { value: () => ad.slice(0) },
-        getPublicKey: { value: () => pub.slice(0) }, getPublicKeyAlgorithm: { value: () => r.publicKeyAlgorithm },
-      });
+      Object.defineProperties(resp, props({
+        clientDataJSON: cd, attestationObject: att,
+        getTransports: () => r.transports.slice(), getAuthenticatorData: () => ad.slice(0),
+        getPublicKey: () => pub.slice(0), getPublicKeyAlgorithm: () => r.publicKeyAlgorithm,
+      }));
     } else {
       resp = Object.create(AuthenticatorAssertionResponse.prototype);
-      Object.defineProperties(resp, {
-        clientDataJSON: { value: unb64u(r.clientDataJSON), enumerable: true }, authenticatorData: { value: unb64u(r.authenticatorData), enumerable: true },
-        signature: { value: unb64u(r.signature), enumerable: true }, userHandle: { value: r.userHandle ? unb64u(r.userHandle) : null, enumerable: true },
-      });
+      Object.defineProperties(resp, props({
+        clientDataJSON: unb64u(r.clientDataJSON), authenticatorData: unb64u(r.authenticatorData),
+        signature: unb64u(r.signature), userHandle: r.userHandle ? unb64u(r.userHandle) : null,
+      }));
     }
     const json = () => ({
       id: j.id, rawId: j.rawId, type: 'public-key', authenticatorAttachment: j.authenticatorAttachment,
       response: { ...r }, clientExtensionResults: JSON.parse(JSON.stringify(j.clientExtensionResults || {})),
     });
     const cred = Object.create(PublicKeyCredential.prototype);
-    Object.defineProperties(cred, {
-      id: { value: j.id, enumerable: true }, rawId: { value: unb64u(j.rawId), enumerable: true }, type: { value: 'public-key', enumerable: true },
-      response: { value: resp, enumerable: true }, authenticatorAttachment: { value: j.authenticatorAttachment, enumerable: true },
-      getClientExtensionResults: { value: () => JSON.parse(JSON.stringify(j.clientExtensionResults || {})) },
-      toJSON: { value: json },
-    });
+    Object.defineProperties(cred, props({
+      id: j.id, rawId: unb64u(j.rawId), type: 'public-key', response: resp, authenticatorAttachment: j.authenticatorAttachment,
+      getClientExtensionResults: () => JSON.parse(JSON.stringify(j.clientExtensionResults || {})),
+      toJSON: json,
+    }));
     return cred;
   }
 

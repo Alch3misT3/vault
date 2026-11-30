@@ -945,7 +945,9 @@ function promptState() {
     st.rpName = r.parsed.rpName;
     st.account = r.parsed.user.name || r.parsed.user.displayName;
     st.displayName = r.parsed.user.displayName;
-    st.exists = sitePasskeys().some((p) => p.rpId === r.rpId && (r.parsed.exclude.includes(p.credentialId) || p.userHandle === r.parsed.user.id));
+    // Only a passkey the site itself lists as already registered. One for the same account that the site
+    // doesn't know (an earlier try the site turned down) is replaced, as WebAuthn authenticators do.
+    st.exists = sitePasskeys().some((p) => p.rpId === r.rpId && r.parsed.exclude.includes(p.credentialId));
   } else {
     st.accounts = matchesFor(r).map((p) => ({ id: p.id, userName: p.userName, displayName: p.displayName, lastUsed: p.lastUsed, created: p.created }));
   }
@@ -990,7 +992,8 @@ function answerPasskey(action, accountId) {
       return { ok: true };
     }
     const { entry, response } = PK.makeCredential({ rpId: req.rpId, origin: req.origin, user: req.parsed.user, challenge: req.parsed.challenge, credProps: req.parsed.credProps });
-    if (!saveSitePasskeys([...sitePasskeys(), entry])) { logUpdate('[passkeys] could not save'); finish(req, NOT_ALLOWED); return { ok: true }; }
+    const others = sitePasskeys().filter((p) => !(p.rpId === req.rpId && p.userHandle === req.parsed.user.id));
+    if (!saveSitePasskeys([...others, entry])) { logUpdate('[passkeys] could not save'); finish(req, NOT_ALLOWED); return { ok: true }; }
     finish(req, { credential: response });
     return { ok: true };
   }

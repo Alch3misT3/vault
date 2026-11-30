@@ -144,17 +144,22 @@ module.exports = async function extE2E({ area, code, check, shotsDir, wait, mast
       await pg.send('Page.navigate', { url: 'https://webauthn.io/' });
       const ok = await pg.until("!!document.getElementById('register-button') && !!window.Alpine", 30000);
       await wait(2500); // the site starts its own autofill passkey request after loading; a click before that is cancelled by it
+      // Do what GitHub's webauthn library does with the result: set its own toJSON (strict mode).
+      await pg.evaluate(`(() => { 'use strict'; const C = navigator.credentials; window.__vaultCreate = C.create; window.__gh = 0;
+        for (const op of ['create', 'get']) { const f = C[op].bind(C); C[op] = async (o) => { const t = await f(o); if (o && o.publicKey) { const j = t.toJSON; t.toJSON = () => j.call(t); window.__gh++; } return t; }; }
+        return true; })()`);
       return ok;
     };
     const alertText = () => pg.evaluate("(document.querySelector('.alert') || {}).textContent || ''");
     check('[webauthn.io] the site loads', await openSite());
-    check('[webauthn.io] Vault’s passkey hook is in the page (navigator.credentials.create is Vault’s)', await pg.evaluate("navigator.credentials.create.name === 'create' && !/native code/.test(String(navigator.credentials.create))"));
+    check('[webauthn.io] Vault’s passkey hook is in the page (navigator.credentials.create is Vault’s)', await pg.evaluate("window.__vaultCreate.name === 'create' && !/native code/.test(String(window.__vaultCreate))"));
     await pg.evaluate(`(() => { const i = document.getElementById('input-email'); i.value = ${JSON.stringify(user)}; i.dispatchEvent(new Event('input', { bubbles: true })); document.getElementById('register-button').click(); return true; })()`);
     const asked = await promptUntil(`document.getElementById('pTitle').textContent.includes('webauthn.io') && document.getElementById('pAccount').textContent === ${JSON.stringify(user)}`);
     check('[webauthn.io] Register: Vault asks to save a passkey (site + account)', asked);
     if (asked) await promptDo("document.getElementById('pGo').click()");
     const registered = await pg.until("/Success! Now try to authenticate/.test((document.querySelector('.alert') || {}).textContent || '')", 20000);
     check('[webauthn.io] the site accepts the passkey Vault made', registered, await alertText());
+    check('[webauthn.io] a page may set its own toJSON on Vault’s passkey (GitHub does)', await pg.evaluate('window.__gh === 1'));
     await pg.shot('48-webauthn-registered');
     const kept = test.sitePasskeys().filter((p) => p.rpId === 'webauthn.io' && p.userName === user);
     check('[webauthn.io] the passkey is stored in Vault (rpId webauthn.io)', kept.length === 1);

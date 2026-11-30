@@ -164,6 +164,15 @@ module.exports = async function sitePasskeys({ app, win, js, wait, waitFor, shot
   await js(`(() => { const el = document.getElementById('pw1'); el.value = ${JSON.stringify(MASTER)}; el.dispatchEvent(new Event('input')); document.getElementById('unlockGo').click(); })()`);
   await waitFor("!document.getElementById('app').hidden");
 
+  // ---------- a passkey the site never accepted is replaced ----------
+  // (the site turned down an earlier one and doesn't list it, so a new try must not be blocked)
+  const oldId = test.sitePasskeys()[0].credentialId;
+  const pAgain = ask('create', createOpts());
+  check('same account, passkey unknown to the site: Vault offers to save, not "already saved"', await pWait("document.getElementById('pExists').hidden && document.getElementById('pGo').textContent === 'Save Passkey'"));
+  await pjs("document.getElementById('pGo').click()");
+  const again = await pAgain;
+  check('…and the new passkey replaces the old one (still one for that account)', again.credential && test.sitePasskeys().length === 1 && test.sitePasskeys()[0].credentialId === again.credential.id && again.credential.id !== oldId);
+
   // ---------- delete from the Passkeys view ----------
   await waitFor("window.__vaultState.sitePasskeys.length === 1");
   // (don't wait on deleteItem's promise: it settles only when the dialog closes)

@@ -1208,7 +1208,7 @@ if (!SMOKE && !MAKE_ICON && !app.requestSingleInstanceLock()) {
     else if (SMOKE_CHILD) require('./scripts/smoke-child')({ win, PW, opened });
     else if (SMOKE && process.env.VAULT_REAL_LOGOS) require('./scripts/real-logos')({ testWorkArea, win, nativeTheme, getLogos: () => logos });
     else if (SMOKE) require('./scripts/smoke')({ app, win, nativeTheme, vaultPath, opened, clipboard, smokeIO, showQuick, getQuick: () => quick, getBridge: () => bridge, getLogos: () => logos,
-      test: { testWorkArea, PW, getMail: () => MAIL, mailFrames, getExtra: () => session && session.extra, guard, idle, getSession: () => session, lockVault, clearClipboard, copy, logUpdate, getQuickWin: () => quick, getPrompt: () => prompt, sitePasskeys } });
+      test: { testWorkArea, passkeyRequest, PW, getMail: () => MAIL, mailFrames, getExtra: () => session && session.extra, guard, idle, getSession: () => session, lockVault, clearClipboard, copy, logUpdate, getQuickWin: () => quick, getPrompt: () => prompt, sitePasskeys } });
   });
   app.on('will-quit', () => globalShortcut.unregisterAll());
   app.on('window-all-closed', () => { lock(); app.quit(); });

@@ -7,6 +7,8 @@ const fs = require('fs');
 const path = require('path');
 
 module.exports = async function smoke({ app, win, nativeTheme, vaultPath, opened, smokeIO, clipboard, showQuick, getQuick, getBridge, getLogos, test }) {
+  // Another script with the same hooks (the verify-vault skill): VAULT_SMOKE_SCRIPT=<file>
+  if (process.env.VAULT_SMOKE_SCRIPT) return require(path.resolve(process.env.VAULT_SMOKE_SCRIPT))(arguments[0]);
   const root = path.join(__dirname, '..');
   const shots = path.join(root, 'smoke-shots');
   const fx = (n) => path.join(root, 'test-fixtures', n);

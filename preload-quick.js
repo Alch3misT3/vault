@@ -9,7 +9,6 @@ contextBridge.exposeInMainWorld('quick', {
   code: (id) => ipcRenderer.invoke('quick:code', id),
   open: (url) => ipcRenderer.invoke('quick:open', url),
   hide: () => ipcRenderer.invoke('quick:hide'),
-  showMain: () => ipcRenderer.invoke('quick:main'),
   onShow: (fn) => ipcRenderer.on('quick:show', () => fn()),
   onHiding: (fn) => ipcRenderer.on('quick:hiding', () => fn()),
 });

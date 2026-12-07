@@ -15,7 +15,7 @@ const path = require('path');
 let PSL = null;
 function psl() {
   if (PSL) return PSL;
-  const rules = fs.readFileSync(path.join(__dirname, 'psl.txt'), 'utf8').split('\n').filter((l) => l && !l.startsWith('//'));
+  const rules = fs.readFileSync(path.join(__dirname, 'psl.txt'), 'utf8').split(/\r?\n/).filter((l) => l && !l.startsWith('//'));
   PSL = { exact: new Set(), wild: new Set(), except: new Set() };
   for (const r of rules) {
     if (r.startsWith('!')) PSL.except.add(r.slice(1));
@@ -161,4 +161,4 @@ function getAssertion(entry, { origin, challenge }) {
   };
 }
 
-module.exports = { checkRp, publicSuffix, parseCreate, makeCredential, parseGet, getAssertion, cbor, b64u, unb64u, FLAGS, AAGUID };
+module.exports = { checkRp, publicSuffix, isIp, parseCreate, makeCredential, parseGet, getAssertion, cbor, b64u, unb64u, FLAGS, AAGUID };

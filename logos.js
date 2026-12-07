@@ -48,6 +48,7 @@ module.exports = function createLogos({ app, BrowserWindow, handle, getKey, pref
     return cache;
   }
   let saveTimer = null;
+  // Never throws: Vault saves this while it locks, and a cache must not keep the vault open.
   function save(now) {
     clearTimeout(saveTimer);
     const write = () => {
@@ -60,7 +61,8 @@ module.exports = function createLogos({ app, BrowserWindow, handle, getKey, pref
       fs.writeFileSync(tmp, JSON.stringify({ app: 'vault-logos', iv: iv.toString('base64'), tag: c.getAuthTag().toString('base64'), data: data.toString('base64') }), { mode: 0o600 });
       fs.renameSync(tmp, file());
     };
-    if (now) write(); else saveTimer = setTimeout(() => { try { write(); } catch (e) { log('save failed: ' + e.message); } }, 600);
+    const tryWrite = () => { try { write(); } catch (e) { log('save failed: ' + e.code); } };
+    if (now) tryWrite(); else saveTimer = setTimeout(tryWrite, 600);
   }
 
   // ---------- network ----------
@@ -149,9 +151,9 @@ module.exports = function createLogos({ app, BrowserWindow, handle, getKey, pref
             const svg = /svg/i.test(ic.type || '') || /\.svg(\?|$)/i.test(href.pathname);
             list.push({ url: href, size: sizeOf(ic.sizes) || (svg ? 512 : 0), svg, maskable: /maskable/i.test(ic.purpose || '') && !/any/i.test(ic.purpose || '') });
           }
-        } catch (e) { /* no usable manifest */ }
+        } catch { /* no usable manifest */ }
       }
-    } catch (e) { /* the page itself failed: /favicon.ico may still work */ }
+    } catch { /* the page itself failed: /favicon.ico may still work */ }
     list.push({ url: new URL('/favicon.ico', pageUrl), size: 0, ico: true });
     if (pageUrl.origin !== new URL(start).origin) list.push({ url: new URL('/favicon.ico', start), size: 0, ico: true });
     // Best first: big enough but not huge, full-colour; known sizes before guesses.

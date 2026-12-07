@@ -75,9 +75,11 @@ module.exports = async function securityChecks({ app, win, js, wait, waitFor, ch
   check('build fuses: no RunAsNode, no NODE_OPTIONS, no --inspect, app only from asar, asar integrity, no file:// extras',
     fuses.runAsNode === false && fuses.enableNodeOptionsEnvironmentVariable === false && fuses.enableNodeCliInspectArguments === false &&
     fuses.onlyLoadAppFromAsar === true && fuses.enableEmbeddedAsarIntegrityValidation === true && fuses.grantFileProtocolExtraPrivileges === false);
-  const srcs = ['main.js', 'logos.js'].map((f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8')).join('\n');
-  const prefCalls = srcs.match(/security\.webPrefs\(\{[^\n]*\}\)/g) || [];
-  check('DevTools: every window turns them off in the built app', prefCalls.length >= 3 && prefCalls.every((c) => /devTools: (DEV|false)/.test(c)), prefCalls.length + ' windows');
+  const root = path.join(__dirname, '..');
+  const srcs = fs.readdirSync(root).filter((f) => f.endsWith('.js')).map((f) => fs.readFileSync(path.join(root, f), 'utf8')).join('\n');
+  const made = (srcs.match(/new BrowserWindow\(/g) || []).length;
+  const hardened = (srcs.match(/webPreferences: security\.webPrefs\(/g) || []).length;
+  check('DevTools: every window turns them off in the built app (security.webPrefs)', made >= 3 && made === hardened && /devTools: !app\.isPackaged/.test(srcs) && !/devTools: (true|DEV)/.test(srcs), `${hardened} of ${made} windows`);
 
   // ---------- crypto on disk ----------
   const f1 = JSON.parse(fs.readFileSync(vaultPath(), 'utf8'));

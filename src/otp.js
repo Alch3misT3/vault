@@ -21,20 +21,16 @@
   function parse(input) {
     const raw = String(input || '').trim();
     if (!raw) return null;
-    let cfg = { secret: null, algorithm: 'SHA1', digits: 6, period: 30, issuer: '', account: '' };
+    const cfg = { secret: null, algorithm: 'SHA1', digits: 6, period: 30 };
     if (/^otpauth:\/\//i.test(raw)) {
       let u;
       try { u = new URL(raw); } catch { return null; }
       if (u.host.toLowerCase() !== 'totp') return null;
       const p = u.searchParams;
-      const label = decodeURIComponent(u.pathname.replace(/^\//, ''));
-      const [iss, acct] = label.includes(':') ? label.split(/:(.*)/s) : ['', label];
       cfg.secret = base32(p.get('secret') || '');
       cfg.algorithm = String(p.get('algorithm') || 'SHA1').toUpperCase().replace('-', '');
       cfg.digits = Number(p.get('digits')) || 6;
       cfg.period = Number(p.get('period')) || 30;
-      cfg.issuer = (p.get('issuer') || iss || '').trim();
-      cfg.account = (acct || '').trim();
     } else {
       cfg.secret = base32(raw);
     }
@@ -62,5 +58,8 @@
   const isOtpField = (f) => !!f && (f.kind === 'otp' || (/otp|2fa|one-time|authenticator|verification/i.test(f.label || '') && !!parse(f.value)));
   const otpField = (item) => (item && item.fields || []).find(isOtpField) || null;
 
-  root.otp = { parse, code, remaining, pretty, isOtpField, otpField };
+  // The account's setup key, ready for code(), or null.
+  const configOf = (item) => { const f = otpField(item); return f ? parse(f.value) : null; };
+
+  root.otp = { parse, code, remaining, pretty, otpField, configOf };
 })(typeof window !== 'undefined' ? window : module.exports);

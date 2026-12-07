@@ -25,8 +25,8 @@ const MAIL_FRAME = ORIGIN + '/mail-frame/';
 const CSP_INDEX = CSP.replace("frame-src 'none'", 'frame-src ' + MAIL_FRAME);
 // A mail frame: no scripts (sandbox), no forms, nothing from outside; only its own styles and pictures sent inside the mail.
 const CSP_MAIL = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:; base-uri 'none'; form-action 'none'; frame-ancestors " + ORIGIN + '; sandbox';
-let mailFrames = null; // (id) => html | null, set by the main process
-let onMailLink = null; // (url) => void: a link was clicked inside a mail frame
+let mailFrames = () => null; // (id) => html | null, set by the main process
+let onMailLink = () => {};   // (url): a link was clicked inside a mail frame
 function setMailFrames(get, onLink) { mailFrames = get; onMailLink = onLink; }
 
 const TYPES = {
@@ -47,7 +47,7 @@ function serveApp(ses) {
     if (u.host !== HOST || req.method !== 'GET') return new Response(null, { status: 403 });
     const rel = decodeURIComponent(u.pathname).replace(/^\/+/, '');
     if (rel.startsWith('mail-frame/')) {
-      const html = mailFrames && /^mail-frame\/[a-f0-9]{32}$/.test(rel) ? mailFrames(rel.slice(11)) : null;
+      const html = /^mail-frame\/[a-f0-9]{32}$/.test(rel) ? mailFrames(rel.slice(11)) : null;
       if (html == null) return new Response(null, { status: 404 });
       return new Response(html, { headers: { 'Content-Type': 'text/html; charset=utf-8', 'Content-Security-Policy': CSP_MAIL, 'X-Content-Type-Options': 'nosniff', 'Cache-Control': 'no-store', 'Referrer-Policy': 'no-referrer' } });
     }
@@ -108,7 +108,7 @@ function hardenApp({ dev }) {
       if (inMain && String(e.url).startsWith(MAIL_FRAME)) return;
       e.preventDefault();
       // A link clicked in a mail: the window shows where it goes before anything opens.
-      if (inMain && frame && String(frame.url || '').startsWith(MAIL_FRAME) && onMailLink) onMailLink(String(e.url));
+      if (inMain && frame && String(frame.url || '').startsWith(MAIL_FRAME)) onMailLink(String(e.url));
     });
     wc.on('will-redirect', (e) => e.preventDefault());
     wc.on('will-attach-webview', (e) => e.preventDefault());
@@ -124,9 +124,19 @@ function webPrefs(extra) {
   return {
     contextIsolation: true, sandbox: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, nodeIntegrationInWorker: false,
     webSecurity: true, allowRunningInsecureContent: false, experimentalFeatures: false, webviewTag: false,
-    navigateOnDragDrop: false, spellcheck: false, safeDialogs: true,
+    navigateOnDragDrop: false, spellcheck: false, safeDialogs: true, devTools: !app.isPackaged,
     ...extra,
   };
+}
+
+// A window that showed vault data starts over in a fresh renderer process when Vault locks, so its memory
+// (accounts, typed text, undo history) goes with the old one.
+function startOver(win) {
+  if (win.isDestroyed()) return;
+  const wc = win.webContents;
+  const url = wc.getURL();
+  wc.once('render-process-gone', () => { if (!wc.isDestroyed()) wc.loadURL(url); });
+  wc.forcefullyCrashRenderer();
 }
 
 // ---------- IPC: only the named page of the named window may call --------------------
@@ -159,4 +169,4 @@ function makeGuard(pages) {
   };
 }
 
-module.exports = { HOST, ORIGIN, CSP, CSP_INDEX, CSP_MAIL, MAIL_FRAME, setMailFrames, pageUrl, serveApp, appSession, hardenApp, webPrefs, makeGuard, lockDownSession };
+module.exports = { HOST, ORIGIN, CSP, CSP_INDEX, CSP_MAIL, MAIL_FRAME, setMailFrames, pageUrl, serveApp, appSession, hardenApp, webPrefs, startOver, makeGuard };

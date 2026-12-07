@@ -11,8 +11,12 @@
 // - Keys are stored with Windows DPAPI (Electron safeStorage) in settings.json.
 
 const net = require('net');
-const nh = require('./nativehost');
 const crypto = require('crypto');
+const nh = require('./nativehost');
+const { publicSuffix, isIp } = require('./passkeys');
+const { otp } = require('./src/otp.js');
+const { cards } = require('./src/cards.js');
+const { loginLink, hostOf } = require('./src/links.js');
 
 const PAIR_MS = 10 * 60 * 1000;
 const MAX_SKEW = 2 * 60 * 1000;
@@ -24,12 +28,6 @@ function b32encode(buf) {
   for (const byte of buf) { acc = (acc << 8) | byte; bits += 8; while (bits >= 5) { bits -= 5; out += B32[(acc >>> bits) & 31]; } }
   if (bits) out += B32[(acc << (5 - bits)) & 31];
   return out;
-}
-function b32decode(s) {
-  const clean = String(s).toUpperCase().replace(/[^A-Z2-7]/g, '');
-  let bits = 0, acc = 0; const out = [];
-  for (const ch of clean) { acc = (acc << 5) | B32.indexOf(ch); bits += 5; if (bits >= 8) { bits -= 8; out.push((acc >>> bits) & 255); } }
-  return Buffer.from(out);
 }
 const deriveKey = (codeBytes, clientId) => Buffer.from(crypto.hkdfSync('sha256', codeBytes, Buffer.from(clientId), INFO, 32));
 const hmac = (key, text) => crypto.createHmac('sha256', key).update(text).digest();
@@ -51,22 +49,36 @@ function open(key, clientId, box) {
   return JSON.parse(Buffer.concat([d.update(all.subarray(0, all.length - 16)), d.final()]).toString('utf8'));
 }
 
-// "accounts.netflix.com" and "www.netflix.com" are the same site; so are "bbc.co.uk" subdomains.
-function siteOf(hostname) {
+// "accounts.netflix.com" -> "netflix.com"; "shop.example.co.uk" -> "example.co.uk". The extension has the same
+// rule (vault-client.js) and compares the page with it before it fills a password change.
+function roughSite(hostname) {
   const parts = String(hostname || '').toLowerCase().replace(/\.$/, '').split('.');
   if (parts.length <= 2) return parts.join('.');
   const sld = parts[parts.length - 2];
   const short = parts[parts.length - 1].length === 2 && /^(co|com|net|org|gov|ac|edu|or|ne|go)$/.test(sld);
   return parts.slice(short ? -3 : -2).join('.');
 }
+// The Public Suffix List also knows that alice.github.io and bob.github.io belong to different people.
+// It misses some the rule above has (com.bg): the narrower answer counts.
+function siteOf(hostname) {
+  const rough = roughSite(hostname);
+  const host = String(hostname || '').toLowerCase().replace(/\.$/, '');
+  if (isIp(host) || !host.includes('.')) return rough;
+  const suffix = publicSuffix(host);
+  const owner = host === suffix ? host : host.slice(0, -suffix.length - 1).split('.').pop() + '.' + suffix;
+  return owner.length > rough.length ? owner : rough;
+}
 
+// o: { vault, version, safeStorage, prefs, setPref, log, pipeName,
+//      unlock(password), codeOf(account), copy(text, isSecret),
+//      passkeys: { request, cancel }, mail: { addresses(), offers(), newAddress(wish) }, saveLogin(login),
+//      showWindow(command or null), onActivity(), onChange() }
 module.exports = function createBridge(o) {
-  // o: { app, safeStorage, prefs, setPref, sessionItems, unlock, isUnlocked, exists, copy, otp, links, nodeHmac, onActivity, onChange, log,
-  //      showWindow, saveLogin, mailModes, mailAddresses, newAddress }
   let server = null;
   let failed = false;
   const pipe = o.pipeName || nh.pipeName();
-  let pending = null;              // { bytes, code, expires }
+  let pending = null;              // { bytes, expires, tries }: the pairing code on screen
+  const pairing = () => !!pending && pending.expires > Date.now();
   const seen = new Map();          // nonce -> time (replay protection)
 
   const enc = async (buf) => ((await o.safeStorage.isAsyncEncryptionAvailable())
@@ -85,54 +97,49 @@ module.exports = function createBridge(o) {
     try { const k = await dec(c.key); keyCache.set(id, k); return k; } catch { return null; }
   }
 
-  // ---- what the extension can ask -------------------------------------------
+  // ---- accounts and sites ------------------------------------------------------
+  const liveItems = () => (o.vault.items() || []).filter((x) => !x.deletedAt);
   function itemSites(it) {
-    const link = o.links.loginLink(it);
-    const web = o.links.hostOf(it.website);
+    const link = loginLink(it);
+    const web = hostOf(it.website);
     return [...new Set([link && link.host, web && web.hostname].filter(Boolean).map(siteOf))];
   }
+  const forSite = (site) => liveItems().filter((x) => itemSites(x).includes(site));
+  const norm = (s) => String(s || '').trim().toLowerCase();
+  const parseUrl = (url) => { try { return new URL(String(url || '')); } catch { return null; } };
+
+  // The page the browser says a request came from: https, or a site on this PC (http://localhost).
+  function pageOf(url) {
+    const u = parseUrl(url);
+    const local = u && u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
+    if (!u || (u.protocol !== 'https:' && !local)) return null;
+    return { site: siteOf(u.hostname), host: u.hostname.replace(/^www\./, ''), origin: u.origin };
+  }
+
+  // The popup's list: this site's accounts, or everything that matches the search.
   function listFor(url, query) {
-    const items = (o.sessionItems() || []).filter((x) => !x.deletedAt);
-    let tabSite = null;
-    try { const u = new URL(url); if (/^https?:$/.test(u.protocol)) tabSite = siteOf(u.hostname); } catch {}
-    const q = String(query || '').trim().toLowerCase();
+    const u = parseUrl(url);
+    const site = u && /^https?:$/.test(u.protocol) ? siteOf(u.hostname) : null;
+    const terms = norm(query).split(/\s+/).filter(Boolean);
     const out = [];
-    for (const it of items) {
-      const link = o.links.loginLink(it);
-      const host = link ? link.host : '';
-      const web = o.links.hostOf(it.website);
-      const sites = [host, web && web.hostname].filter(Boolean).map(siteOf);
-      const match = !!tabSite && sites.includes(tabSite);
-      if (q) {
-        const hay = [it.title, it.username, it.website].join('\n').toLowerCase();
-        if (!q.split(/\s+/).every((t) => hay.includes(t))) continue;
-      } else if (!match) continue;
-      out.push({ id: it.id, title: it.title, username: it.username, host, match, favorite: !!it.favorite, hasPassword: !!it.password, hasCode: !!o.otp.otpField(it), changing: !!(it.pending && it.pending.value) });
+    for (const it of liveItems()) {
+      const match = !!site && itemSites(it).includes(site);
+      const hay = [it.title, it.username, it.website].join('\n').toLowerCase();
+      if (terms.length ? !terms.every((t) => hay.includes(t)) : !match) continue;
+      out.push({ id: it.id, title: it.title, username: it.username, host: (loginLink(it) || { host: '' }).host, match, favorite: !!it.favorite, hasPassword: !!it.password, hasCode: !!otp.otpField(it), changing: !!it.pending });
     }
     out.sort((a, b) => (b.match - a.match) || (b.favorite - a.favorite) || a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
     return out.slice(0, 50);
   }
 
-  // The page the browser says a request came from: https, or a site on this PC (http://localhost).
-  function tabSite(url) {
-    let u;
-    try { u = new URL(String(url || '')); } catch { return null; }
-    const local = u.protocol === 'http:' && /^(localhost|127\.0\.0\.1|\[::1\])$/.test(u.hostname);
-    if (u.protocol !== 'https:' && !local) return null;
-    return { site: siteOf(u.hostname), host: u.hostname.replace(/^www\./, ''), origin: u.origin };
-  }
-  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-  const norm = (s) => String(s || '').trim().toLowerCase();
-  const liveItems = () => (o.sessionItems() || []).filter((x) => !x.deletedAt);
-  const forSite = (site) => liveItems().filter((x) => itemSites(x).includes(site));
-
   // What to offer under a sign-in or sign-up field: this site's logins, the user's own email
   // addresses (the ones they sign up with most), and the private-address kinds that are set up.
-  function suggest(tab) {
-    const logins = forSite(tab.site).filter((x) => x.username || x.password)
+  const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  function suggest(page) {
+    const logins = forSite(page.site).filter((x) => x.username || x.password)
       .sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || (b.updatedAt || 0) - (a.updatedAt || 0))
-      .slice(0, 8).map((x) => ({ id: x.id, title: x.title || tab.host, username: x.username || '' }));
-    const made = new Set((o.mailAddresses ? o.mailAddresses() : []).map(norm));
+      .slice(0, 8).map((x) => ({ id: x.id, title: x.title || page.host, username: x.username || '' }));
+    const made = new Set(o.mail.addresses().map(norm));
     const counts = new Map();
     for (const x of liveItems()) {
       const u = String(x.username || '').trim();
@@ -142,116 +149,87 @@ module.exports = function createBridge(o) {
       counts.set(norm(u), c);
     }
     const emails = [...counts.values()].sort((a, b) => b.n - a.n || b.last - a.last).slice(0, 5).map((c) => c.address);
-    return { site: tab.host, logins, emails, private: o.mailModes ? o.mailModes() : { modes: [], setup: false }, wallet: walletMenu() };
+    return { site: page.host, logins, emails, private: { modes: o.mail.offers(), setup: !o.vault.isOldFormat() }, wallet: wallet().map(walletChoice) };
   }
 
   // Cards and addresses for checkout forms: names and a short summary for the menu (never a card
   // number or code); the full entry only when the user picks one.
-  const WALLET_KEYS = { card: ['holder', 'number', 'exp', 'cvc'], address: ['fullName', 'company', 'street', 'street2', 'city', 'region', 'postcode', 'country', 'phone', 'email'] };
-  const walletList = () => (o.wallet ? o.wallet() : []).filter((e) => e && WALLET_KEYS[e.wtype]);
-  function brandOf(num) {
-    const n = String(num || '').replace(/\D/g, '');
-    if (!n) return '';
-    if (/^4/.test(n)) return 'Visa';
-    if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(n)) return 'Mastercard';
-    if (/^3[47]/.test(n)) return 'American Express';
-    if (/^(5018|5020|5038|56|57|58|6304|6759|676[1-3])/.test(n)) return 'Maestro';
-    if (/^6(011|5|4[4-9])/.test(n)) return 'Discover';
-    return 'Card';
-  }
-  function walletMenu() {
-    return walletList().map((e) => {
-      const last4 = String(e.number || '').replace(/\D/g, '').slice(-4);
-      const summary = e.wtype === 'card'
-        ? [last4 ? `${brandOf(e.number)} •••• ${last4}` : '', e.exp].filter(Boolean).join(' · ')
-        : [e.street, e.city].filter(Boolean).join(', ') || e.fullName || '';
-      return { id: e.id, type: e.wtype, name: String(e.name || (e.wtype === 'card' ? 'Card' : 'Address')).slice(0, 80), summary };
-    });
-  }
+  const wallet = () => ((o.vault.extra().ui || {}).wallet || []).filter((e) => cards.FIELDS[e.wtype]);
+  const walletChoice = (e) => ({
+    id: e.id, type: e.wtype, name: String(e.name || cards.KIND[e.wtype]).slice(0, 80),
+    summary: e.wtype === 'card' ? [cards.short(e.number), e.exp].filter(Boolean).join(' · ') : [e.street, e.city].filter(Boolean).join(', ') || e.fullName || '',
+  });
 
   // After a form was sent: is this login new, already saved, or a new password for a saved account?
-  function checkLogin(tab, username, password) {
-    const same = forSite(tab.site);
+  function checkLogin(page, { username, password }) {
+    const same = forSite(page.site);
     const u = norm(username);
     const hit = same.find((x) => norm(x.username) === u) || (!u && same.length === 1 ? same[0] : null);
-    if (!hit) return { status: password ? 'new' : 'skip', site: tab.host };
-    if (hit.password === password) return { status: 'saved', id: hit.id, site: tab.host };
-    return { status: 'update', id: hit.id, title: hit.title || tab.host, site: tab.host, changing: !!(hit.pending && hit.pending.value === password) };
+    if (!hit) return { status: password ? 'new' : 'skip' };
+    return { status: hit.password === password ? 'saved' : 'update', id: hit.id };
   }
+  const sentLogin = (msg) => ({ username: String(msg.username || '').trim().slice(0, 256), password: typeof msg.password === 'string' ? msg.password.slice(0, 512) : '' });
 
-  async function handle(msg, client) {
-    const unlocked = o.isUnlocked();
-    if (msg.type === 'status') return { unlocked, exists: o.exists(), version: o.app.getVersion() };
-    if (msg.type === 'unlock') {
-      if (unlocked) return { ok: true };
-      const r = await o.unlock(String(msg.password || ''));
-      return { ok: !!r.ok, error: r.error };
-    }
-    // Passkeys: Vault asks the user itself (and asks to unlock first when locked).
-    if (msg.type === 'passkey' && o.passkeyRequest) {
-      return o.passkeyRequest({ op: msg.op, origin: msg.origin, options: msg.options, requestId: String(msg.requestId || ''), browser: client ? client.name : 'Browser' });
-    }
-    if (msg.type === 'passkey-cancel' && o.passkeyCancel) { o.passkeyCancel(String(msg.requestId || '')); return { ok: true }; }
+  // ---- what the extension can ask: each group has checked first what it needs -----
+  const loginOf = (it) => ({ username: it.username || '', password: it.password || '' });
+
+  const anyTime = new Map(Object.entries({ // (msg, browser)
+    status: () => ({ unlocked: o.vault.isOpen(), exists: o.vault.exists(), version: o.version }),
+    unlock: async (msg) => { const { ok, error } = await o.unlock(String(msg.password || '')); return { ok, error }; },
+    // Vault asks the user itself (and asks to unlock first when locked).
+    passkey: (msg, browser) => o.passkeys.request({ op: msg.op, origin: msg.origin, options: msg.options, requestId: String(msg.requestId || ''), browser }),
+    'passkey-cancel': (msg) => { o.passkeys.cancel(String(msg.requestId || '')); return { ok: true }; },
     // "Unlock Vault" / "Set up private addresses" from a page: bring Vault's window up.
-    if (msg.type === 'show') { if (o.showWindow) o.showWindow((msg.what === 'mail-setup' || msg.what === 'wallet') && unlocked ? msg.what : null); return { ok: true }; }
-    if (!unlocked) return { locked: true };
-    o.onActivity();
-    if (msg.type === 'list') return { items: listFor(msg.url, msg.query) };
-    if (msg.type === 'suggest' || msg.type === 'check-login' || msg.type === 'save-login' || msg.type === 'new-address' || msg.type === 'wallet-fill') {
-      const tab = tabSite(msg.url);
-      if (!tab) return { error: 'site' };
-      if (msg.type === 'suggest') return suggest(tab);
-      if (msg.type === 'wallet-fill') {
-        const e = walletList().find((x) => x.id === msg.id);
-        if (!e) return { error: 'missing' };
-        return { type: e.wtype, ...Object.fromEntries(WALLET_KEYS[e.wtype].map((k) => [k, String(e[k] || '')])) };
-      }
-      const username = String(msg.username || '').trim().slice(0, 256);
-      const password = typeof msg.password === 'string' ? msg.password.slice(0, 512) : '';
-      if (msg.type === 'check-login') return checkLogin(tab, username, password);
-      if (msg.type === 'new-address') {
-        if (!o.newAddress) return { error: 'not-set-up' };
-        return o.newAddress({ mode: String(msg.mode || ''), service: msg.service ? String(msg.service) : undefined, host: tab.host });
-      }
-      // save-login: a new account for this site, or a new password for one of its accounts.
-      if (!password || !o.saveLogin) return { error: 'bad' };
-      let id = null;
-      if (msg.id) {
-        const target = forSite(tab.site).find((x) => x.id === msg.id);
-        if (!target) return { error: 'site' };
-        id = target.id;
-      }
-      return o.saveLogin({ id, host: tab.host, origin: tab.origin, username, password, browser: client ? client.name : 'Browser' });
-    }
-    const it = (o.sessionItems() || []).find((x) => x.id === msg.id && !x.deletedAt);
-    if (!it) return { error: 'missing' };
-    if (msg.type === 'login') return { username: it.username || '', password: it.password || '' };
+    show: (msg) => { o.showWindow(o.vault.isOpen() && ['mail-setup', 'wallet'].includes(msg.what) ? msg.what : null); return { ok: true }; },
+  }));
+  const onPage = new Map(Object.entries({ // (page, msg, browser)
+    suggest,
+    'check-login': (page, msg) => checkLogin(page, sentLogin(msg)),
+    // A new account for this site, or a new password for one of its accounts.
+    'save-login': (page, msg, browser) => {
+      const { username, password } = sentLogin(msg);
+      if (!password) return { error: 'bad' };
+      if (msg.id && !forSite(page.site).some((x) => x.id === msg.id)) return { error: 'site' };
+      return o.saveLogin({ id: msg.id || null, host: page.host, origin: page.origin, username, password, browser });
+    },
+    'new-address': (page, msg) => o.mail.newAddress({ mode: String(msg.mode || ''), service: msg.service ? String(msg.service) : undefined, host: page.host }),
+    'wallet-fill': (_page, msg) => {
+      const e = wallet().find((x) => x.id === msg.id);
+      return e ? { type: e.wtype, ...Object.fromEntries(cards.FIELDS[e.wtype].map(({ k }) => [k, String(e[k] || '')])) } : { error: 'missing' };
+    },
+  }));
+  const onAccount = new Map(Object.entries({ // (account, msg)
+    login: loginOf, // chosen in the popup, for whatever page the user is on
     // Filling from the page itself: only an account saved for the page's own site.
-    if (msg.type === 'fill-login') {
-      const tab = tabSite(msg.url);
-      if (!tab || !itemSites(it).includes(tab.site)) return { error: 'site' };
-      return { username: it.username || '', password: it.password || '' };
-    }
+    'fill-login': (it, msg) => {
+      const page = pageOf(msg.url);
+      return page && itemSites(it).includes(page.site) ? loginOf(it) : { error: 'site' };
+    },
     // A password change in progress: the current and the new password, only for the account's own site.
-    if (msg.type === 'change-login') {
-      if (!(it.pending && it.pending.value)) return { error: 'no-change' };
-      let tab;
-      try { tab = new URL(String(msg.url || '')); } catch { return { error: 'site' }; }
-      const site = itemSites(it);
-      if (tab.protocol !== 'https:' || !site.includes(siteOf(tab.hostname))) return { error: 'site', site: site[0] || '' };
-      return { username: it.username || '', current: it.password || '', next: it.pending.value, site: siteOf(tab.hostname) };
-    }
-    if (msg.type === 'code' || msg.type === 'copy') {
-      const f = o.otp.otpField(it);
-      const cfg = f && o.otp.parse(f.value);
-      if (msg.type === 'code') return cfg ? { code: await o.otp.code(cfg, o.nodeHmac) } : { error: 'no-code' };
-      const what = msg.what;
-      if (what === 'username' && it.username) await o.copy(it.username, false);
-      else if (what === 'password' && it.password) await o.copy(it.password, true);
-      else if (what === 'code' && cfg) await o.copy(await o.otp.code(cfg, o.nodeHmac), true);
-      else return { error: 'empty' };
+    'change-login': (it, msg) => {
+      if (!it.pending) return { error: 'no-change' };
+      const u = parseUrl(msg.url);
+      const sites = itemSites(it);
+      if (!u || u.protocol !== 'https:' || !sites.includes(siteOf(u.hostname))) return { error: 'site', site: sites[0] || '' };
+      return { username: it.username || '', current: it.password || '', next: it.pending.value, site: roughSite(u.hostname) };
+    },
+    code: async (it) => { const code = await o.codeOf(it); return code ? { code } : { error: 'no-code' }; },
+    copy: async (it, { what }) => {
+      const text = what === 'username' ? it.username : what === 'password' ? it.password : what === 'code' ? await o.codeOf(it) : null;
+      if (!text) return { error: 'empty' };
+      await o.copy(text, what !== 'username');
       return { ok: true };
-    }
+    },
+  }));
+
+  async function answer(msg, browser) {
+    const { type } = msg;
+    if (anyTime.has(type)) return anyTime.get(type)(msg, browser);
+    if (!o.vault.isOpen()) return { locked: true };
+    o.onActivity();
+    if (type === 'list') return { items: listFor(msg.url, msg.query) };
+    if (onPage.has(type)) { const page = pageOf(msg.url); return page ? onPage.get(type)(page, msg, browser) : { error: 'site' }; }
+    if (onAccount.has(type)) { const it = o.vault.liveItem(msg.id); return it ? onAccount.get(type)(it, msg) : { error: 'missing' }; }
     return { error: 'unknown' };
   }
 
@@ -259,18 +237,17 @@ module.exports = function createBridge(o) {
   // Messages: { id, kind: 'hello' } | { id, kind: 'pair', clientId, name, proof } | { id, kind: 'rpc', clientId, iv, ct }
   async function onMessage(m) {
     if (!m || typeof m !== 'object') return { error: 'bad' };
-    if (m.kind === 'hello') return { app: 'vault', v: 2, pairing: !!(pending && pending.expires > Date.now()) };
+    if (m.kind === 'hello') return { app: 'vault', v: 2, pairing: pairing() };
     const clientId = String(m.clientId || '');
     if (!/^[a-f0-9]{32}$/.test(clientId)) return { error: 'client' };
 
     if (m.kind === 'pair') {
-      if (!pending || pending.expires < Date.now()) return { error: 'no-pairing' };
+      if (!pairing()) return { error: 'no-pairing' };
       const key = deriveKey(pending.bytes, clientId);
       const proof = Buffer.from(String(m.proof || ''), 'base64');
       const want = hmac(key, 'pair:' + clientId);
       if (proof.length !== want.length || !crypto.timingSafeEqual(proof, want)) {
-        pending.tries = (pending.tries || 0) + 1;
-        if (pending.tries >= 5) pending = null; // a few typos are fine, guessing isn't
+        if (++pending.tries >= 5) pending = null; // a few typos are fine, guessing isn't
         return { error: 'code' };
       }
       const name = String(m.name || 'Browser').slice(0, 60);
@@ -290,8 +267,7 @@ module.exports = function createBridge(o) {
       seen.set(msg.n, now);
       for (const [n, t] of seen) if (now - t > 2 * MAX_SKEW) seen.delete(n);
       let result;
-      const client = clients().find((c) => c.id === clientId);
-      try { result = await handle(msg, client); } catch (err) { result = { error: 'failed' }; o.log('bridge error: ' + (err && err.name)); }
+      try { result = await answer(msg, clients().find((c) => c.id === clientId).name); } catch (err) { result = { error: 'failed' }; o.log('bridge error: ' + err.name); }
       return seal(key, clientId, { n: msg.n, ...result });
     }
     return { error: 'kind' };
@@ -319,7 +295,7 @@ module.exports = function createBridge(o) {
     s.listen(nh.pipePath(pipe), () => { server = s; });
   }
   function stop() { if (server) { server.close(); server = null; } for (const s of sockets) s.destroy(); sockets.clear(); }
-  function sync() { if (clients().length || (pending && pending.expires > Date.now())) listen(); else stop(); }
+  function sync() { if (clients().length || pairing()) listen(); else stop(); }
 
   return {
     start: sync,
@@ -328,15 +304,14 @@ module.exports = function createBridge(o) {
     startPairing() {
       const bytes = crypto.randomBytes(20);
       const code = b32encode(bytes).match(/.{4}/g).join('-');
-      pending = { bytes, code, expires: Date.now() + PAIR_MS, tries: 0 };
+      pending = { bytes, expires: Date.now() + PAIR_MS, tries: 0 };
       listen();
       setTimeout(sync, PAIR_MS + 1000);
-      return { code, expires: pending.expires };
+      return { code };
     },
     cancelPairing() { pending = null; sync(); },
     clients: () => clients().map(({ id, name, added }) => ({ id, name, added })),
     remove(id) { keyCache.delete(id); saveClients(clients().filter((c) => c.id !== id)); sync(); },
-    state: () => ({ listening: !!server, pipe, pairing: !!(pending && pending.expires > Date.now()) }),
-    _test: { b32decode, deriveKey, hmac, seal, open, siteOf },
+    state: () => ({ listening: !!server, pipe, pairing: pairing() }),
   };
 };

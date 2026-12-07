@@ -9,28 +9,28 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { ServiceError } = require('./providers');
+const { ServiceError, netError } = require('./providers');
 
 const SCRIPT = 'vault-mail';
 const KV_TITLE = 'vault-mail';
 const COMPAT = '2025-09-01';
 
 function client({ token, base = 'https://api.cloudflare.com/client/v4', timeout = 20000 }) {
-  async function cf(method, p, body, extraHeaders) {
+  async function cf(method, p, body) {
     let res;
-    const isForm = typeof FormData !== 'undefined' && body instanceof FormData;
+    const isForm = body instanceof FormData;
     try {
       res = await fetch(base + p, {
         method, signal: AbortSignal.timeout(timeout), redirect: 'error',
-        headers: { Authorization: 'Bearer ' + token, ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}), ...(extraHeaders || {}) },
+        headers: { Authorization: 'Bearer ' + token, ...(body && !isForm ? { 'Content-Type': 'application/json' } : {}) },
         body: body === undefined ? undefined : isForm ? body : JSON.stringify(body),
       });
-    } catch (e) { throw new ServiceError(e && e.name === 'TimeoutError' ? 'timeout' : 'network', 0); }
+    } catch (e) { throw netError(e); }
     let j = null;
     try { j = await res.json(); } catch {}
-    if (res.status === 401 || res.status === 403) throw new ServiceError('auth', res.status, cfMessage(j));
-    if (res.status === 404) throw new ServiceError('gone', 404, cfMessage(j));
-    if (!res.ok || (j && j.success === false)) throw new ServiceError('failed', res.status, cfMessage(j));
+    if (res.status === 401 || res.status === 403) throw new ServiceError('auth', cfMessage(j));
+    if (res.status === 404) throw new ServiceError('gone', cfMessage(j));
+    if (!res.ok || (j && j.success === false)) throw new ServiceError('failed', cfMessage(j));
     return j ? j.result : null;
   }
   const cfMessage = (j) => (j && Array.isArray(j.errors) && j.errors[0] ? String(j.errors[0].message || '').slice(0, 200) : '');
@@ -64,7 +64,7 @@ function client({ token, base = 'https://api.cloudflare.com/client/v4', timeout 
       await cf('PUT', `/accounts/${accountId}/workers/scripts/${SCRIPT}/schedules`, [{ cron: '17 3 * * *' }]);
       await cf('POST', `/accounts/${accountId}/workers/scripts/${SCRIPT}/subdomain`, { enabled: true });
       const sub = await cf('GET', `/accounts/${accountId}/workers/subdomain`);
-      if (!sub || !sub.subdomain) throw new ServiceError('no-subdomain', 0);
+      if (!sub || !sub.subdomain) throw new ServiceError('no-subdomain');
       return `https://${SCRIPT}.${sub.subdomain}.workers.dev`;
     },
     deleteWorker: (accountId) => cf('DELETE', `/accounts/${accountId}/workers/scripts/${SCRIPT}?force=true`),
@@ -85,10 +85,10 @@ const ruleBody = (address, enabled) => ({
 async function worker(url, secret, method, p, timeout = 20000) {
   let res;
   try { res = await fetch(url + p, { method, headers: { Authorization: 'Bearer ' + secret }, signal: AbortSignal.timeout(timeout), redirect: 'error' }); }
-  catch (e) { throw new ServiceError(e && e.name === 'TimeoutError' ? 'timeout' : 'network', 0); }
-  if (res.status === 401) throw new ServiceError('auth', 401);
-  if (res.status === 404) throw new ServiceError('gone', 404);
-  if (!res.ok) throw new ServiceError('failed', res.status);
+  catch (e) { throw netError(e); }
+  if (res.status === 401) throw new ServiceError('auth');
+  if (res.status === 404) throw new ServiceError('gone');
+  if (!res.ok) throw new ServiceError('failed');
   return res;
 }
 

@@ -1849,8 +1849,6 @@ $('#updateGo').addEventListener('click', installUpdate);
 api.onLocked(showLock);
 // Unlocked from the quick-search panel: open the main window too.
 api.onUnlocked((items) => { if (!$('#app').hidden) return; unlocked(items); });
-// Quick search changed nothing, but keep the window from auto-locking while it's in use.
-api.onActivity(bumpIdle);
 
 window.__vaultState = state; // read by the automated smoke test only
 showLock();

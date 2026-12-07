@@ -141,6 +141,7 @@ module.exports = function createDriver(ctx, outDir) {
       for (const c of ['show', 'done', 'flash', 'tick', 'refill']) for (const el of b.querySelectorAll('.' + c)) el.classList.remove(c);
       b.querySelectorAll('[data-copy] use').forEach((u) => u.setAttribute('href', '#i-copy'));
       b.querySelectorAll('.view-pill').forEach((el) => el.removeAttribute('style'));
+      b.querySelectorAll('.q-code').forEach((el) => el.replaceChildren()); // the live 2FA code in quick search
       const f = document.activeElement;
       return 'tint ' + document.documentElement.style.cssText + '\\nfocus ' + (f ? f.tagName + '#' + f.id + ' ' + (f.getAttribute('aria-label') || f.textContent.slice(0, 40)) : '-') + '\\n' + b.outerHTML.replace(/></g, '>\\n<');`);
     fs.writeFileSync(path.join(outDir, `${String(++n).padStart(3, '0')}-${name}.html`), tidy(html));

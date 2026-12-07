@@ -11,26 +11,28 @@
 const crypto = require('crypto');
 
 class ServiceError extends Error {
-  constructor(code, status, message) { super(message || code); this.code = code; this.status = status; }
+  constructor(code, message) { super(message || code); this.code = code; }
 }
+// Deleting something that is already gone counts as done.
+const goneIsFine = (p) => p.catch((e) => { if (e.code !== 'gone') throw e; });
+const netError = (e) => new ServiceError(e.name === 'TimeoutError' ? 'timeout' : 'network');
 
-async function call(base, method, path, { headers = {}, body, timeout = 15000, raw = false } = {}) {
+async function call(base, method, path, { headers = {}, body } = {}) {
   let res;
   try {
     res = await fetch(base + path, {
       method, headers: { Accept: 'application/json', ...(body !== undefined ? { 'Content-Type': 'application/json' } : {}), ...headers },
-      body: body !== undefined ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(timeout), redirect: 'error',
+      body: body !== undefined ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(15000), redirect: 'error',
     });
-  } catch (e) { throw new ServiceError(e && e.name === 'TimeoutError' ? 'timeout' : 'network', 0); }
-  if (res.status === 401 || res.status === 403) throw new ServiceError('auth', res.status);
-  if (res.status === 404) throw new ServiceError('gone', 404);
-  if (res.status === 429) throw new ServiceError('rate', 429);
-  if (!res.ok) throw new ServiceError('failed', res.status);
+  } catch (e) { throw netError(e); }
+  if (res.status === 401 || res.status === 403) throw new ServiceError('auth');
+  if (res.status === 404) throw new ServiceError('gone');
+  if (res.status === 429) throw new ServiceError('rate');
+  if (!res.ok) throw new ServiceError('failed');
   if (res.status === 204) return null;
-  if (raw) return res;
   const text = await res.text();
-  if (text.length > 30 * 1024 * 1024) throw new ServiceError('failed', res.status, 'too large');
-  try { return text ? JSON.parse(text) : null; } catch { throw new ServiceError('failed', res.status, 'bad reply'); }
+  if (text.length > 30 * 1024 * 1024) throw new ServiceError('failed', 'too large');
+  try { return text ? JSON.parse(text) : null; } catch { throw new ServiceError('failed', 'bad reply'); }
 }
 
 const rand = (n, set = 'abcdefghijkmnopqrstuvwxyz23456789') => Array.from(crypto.randomBytes(n), (b) => set[b % set.length]).join('');
@@ -72,11 +74,10 @@ function mailTm({ base = 'https://api.mail.tm', gap = 400, backoff = [2000, 5000
     }
   }
   return {
-    id: 'mailtm', name: 'mail.tm', site: 'https://mail.tm', keepsDays: 7,
     async create() {
       const d = await tmCall('GET', '/domains');
       const domains = members(d).filter((x) => x.isActive && !x.isPrivate).map((x) => x.domain);
-      if (!domains.length) throw new ServiceError('failed', 0, 'no domain');
+      if (!domains.length) throw new ServiceError('failed', 'no domain');
       const acct = { address: `${rand(10, 'abcdefghijkmnopqrstuvwxyz')}${rand(4, '23456789')}@${domains[crypto.randomInt(domains.length)]}`, password: rand(28, 'abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789') };
       const a = await tmCall('POST', '/accounts', { body: { address: acct.address, password: acct.password } });
       acct.accountId = a.id;
@@ -97,7 +98,7 @@ function mailTm({ base = 'https://api.mail.tm', gap = 400, backoff = [2000, 5000
       try { await authed(acct, 'GET', '/me'); return true; } catch (e) { if (e.code === 'gone' || e.code === 'auth') return false; throw e; }
     },
     async remove(acct) {
-      try { await authed(acct, 'DELETE', '/accounts/' + encodeURIComponent(acct.accountId)); } catch (e) { if (e.code !== 'gone') throw e; }
+      await goneIsFine(authed(acct, 'DELETE', '/accounts/' + encodeURIComponent(acct.accountId)));
     },
   };
 }
@@ -106,7 +107,6 @@ function mailTm({ base = 'https://api.mail.tm', gap = 400, backoff = [2000, 5000
 function simpleLogin({ base = 'https://app.simplelogin.io', key }) {
   const h = { Authentication: key };
   return {
-    id: 'simplelogin', name: 'SimpleLogin',
     async verify() { const r = await call(base, 'GET', '/api/user_info', { headers: h }); return { account: r && r.email ? String(r.email) : '' }; },
     async create(site, host) {
       const r = await call(base, 'POST', '/api/alias/random/new' + (host ? '?hostname=' + encodeURIComponent(host) : ''), { headers: h, body: { note: site } });
@@ -118,19 +118,18 @@ function simpleLogin({ base = 'https://app.simplelogin.io', key }) {
       const r = await call(base, 'POST', `/api/aliases/${encodeURIComponent(a.aliasId)}/toggle`, { headers: h });
       return !!r.enabled;
     },
-    async remove(a) { try { await call(base, 'DELETE', '/api/aliases/' + encodeURIComponent(a.aliasId), { headers: h }); } catch (e) { if (e.code !== 'gone') throw e; } },
+    async remove(a) { await goneIsFine(call(base, 'DELETE', '/api/aliases/' + encodeURIComponent(a.aliasId), { headers: h })); },
   };
 }
 
 function addy({ base = 'https://app.addy.io', key }) {
   const h = { Authorization: 'Bearer ' + key, 'X-Requested-With': 'XMLHttpRequest' };
   return {
-    id: 'addy', name: 'addy.io',
     async verify() { const r = await call(base, 'GET', '/api/v1/account-details', { headers: h }); return { account: r && r.data && r.data.username ? String(r.data.username) : '' }; },
     async create(site) {
       const opt = await call(base, 'GET', '/api/v1/domain-options', { headers: h });
       const domain = (opt && (opt.defaultAliasDomain || (opt.data || [])[0])) || null;
-      if (!domain) throw new ServiceError('failed', 0, 'no domain');
+      if (!domain) throw new ServiceError('failed', 'no domain');
       const r = await call(base, 'POST', '/api/v1/aliases', { headers: h, body: { domain, description: site, format: 'random_characters' } });
       return { aliasId: String(r.data.id), address: String(r.data.email), enabled: r.data.active !== false };
     },
@@ -139,14 +138,13 @@ function addy({ base = 'https://app.addy.io', key }) {
       else await call(base, 'DELETE', '/api/v1/active-aliases/' + encodeURIComponent(a.aliasId), { headers: h });
       return !!on;
     },
-    async remove(a) { try { await call(base, 'DELETE', '/api/v1/aliases/' + encodeURIComponent(a.aliasId), { headers: h }); } catch (e) { if (e.code !== 'gone') throw e; } },
+    async remove(a) { await goneIsFine(call(base, 'DELETE', '/api/v1/aliases/' + encodeURIComponent(a.aliasId), { headers: h })); },
   };
 }
 
 function relay({ base = 'https://relay.firefox.com', key }) {
   const h = { Authorization: 'Token ' + key };
   return {
-    id: 'relay', name: 'Firefox Relay',
     async verify() { await call(base, 'GET', '/api/v1/relayaddresses/', { headers: h }); return { account: '' }; },
     async create(site, host) {
       const r = await call(base, 'POST', '/api/v1/relayaddresses/', { headers: h, body: { enabled: true, description: site, generated_for: host || '' } });
@@ -156,10 +154,10 @@ function relay({ base = 'https://relay.firefox.com', key }) {
       const r = await call(base, 'PATCH', `/api/v1/relayaddresses/${encodeURIComponent(a.aliasId)}/`, { headers: h, body: { enabled: !!on } });
       return r ? !!r.enabled : !!on;
     },
-    async remove(a) { try { await call(base, 'DELETE', `/api/v1/relayaddresses/${encodeURIComponent(a.aliasId)}/`, { headers: h }); } catch (e) { if (e.code !== 'gone') throw e; } },
+    async remove(a) { await goneIsFine(call(base, 'DELETE', `/api/v1/relayaddresses/${encodeURIComponent(a.aliasId)}/`, { headers: h })); },
   };
 }
 
 const ALIAS_SERVICES = { simplelogin: simpleLogin, addy, relay };
 
-module.exports = { call, ServiceError, mailTm, ALIAS_SERVICES, slug, rand };
+module.exports = { ServiceError, goneIsFine, netError, mailTm, ALIAS_SERVICES, slug, rand };

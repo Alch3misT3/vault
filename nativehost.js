@@ -62,6 +62,32 @@ async function register({ dir, exe, extId, name = HOST_NAME, browsers = 'all' })
   return ok.every(Boolean);
 }
 
+// Vault's own set-up, at every start. dir: Vault's data folder; source: the relay as built. It gets a copy next
+// to Vault's data, so the portable edition (unpacked to a temp folder) works too.
+const EXTENSION = path.join(__dirname, 'browser-extension');
+async function install({ dir, source }) {
+  const hosts = path.join(dir, 'NativeMessagingHosts');
+  fs.mkdirSync(hosts, { recursive: true });
+  const exe = path.join(hosts, 'vault-native-host.exe');
+  const bytes = fs.readFileSync(source);
+  if (!fs.existsSync(exe) || !fs.readFileSync(exe).equals(bytes)) fs.writeFileSync(exe, bytes);
+  return register({ dir: hosts, exe, extId: extensionId(path.join(EXTENSION, 'manifest.json')) });
+}
+
+// The extension's files in a fixed folder the browser can load; refreshed when Vault was updated
+// (the browser picks that up when it restarts).
+const extensionFolder = (dir) => path.join(dir, 'Browser Extension');
+function copyExtension(dir, from = EXTENSION, to = extensionFolder(dir)) {
+  // (read and written one by one: the originals may be inside the app's asar archive)
+  fs.mkdirSync(to, { recursive: true });
+  for (const name of fs.readdirSync(from)) {
+    const [src, target] = [path.join(from, name), path.join(to, name)];
+    if (fs.statSync(src).isDirectory()) copyExtension(dir, src, target); else fs.writeFileSync(target, fs.readFileSync(src));
+  }
+  return to;
+}
+const refreshExtension = (dir) => { if (fs.existsSync(extensionFolder(dir))) copyExtension(dir); };
+
 async function unregister({ name, browsers = 'all' }) {
   const keys = browsers === 'edge' ? [BROWSER_KEYS[1]] : [...BROWSER_KEYS, FIREFOX_KEY];
   for (const k of keys) await reg(['delete', k + '\\' + name, '/f']);
@@ -92,4 +118,4 @@ function frame(obj) {
   return Buffer.concat([head, body]);
 }
 
-module.exports = { HOST_NAME, FIREFOX_ID, pipeName, pipePath, extensionId, register, unregister, frameReader, frame, MAX_FRAME };
+module.exports = { pipeName, pipePath, extensionId, register, unregister, install, copyExtension, refreshExtension, frameReader, frame };

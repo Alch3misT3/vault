@@ -35,6 +35,8 @@ Put copies and recordings outside the repo.
 | `vault.js`, `vaultfile.js`, `mail/store.js`, `logos.js` | `make` with the released version, `open` with the new one, then `open` the released one on `<vault folder>/changed` |
 | `bridge.js`, `nativehost.js`, `browser-extension/` | `browser` (real Edge, own profile) and `walk` (records what the extension gets) |
 
+| Before a release | build outside the repo (`npx electron-builder --win nsis --publish never -c.directories.output=<folder>`), then `node packaged.mjs <folder>/win-unpacked <new data folder>`; once more with `-c.extraMetadata.version=<older>` and `update`, to prove the new version can still update itself |
+
 One test at a time: they share the clipboard and the second screen.
 
 ```

@@ -10,4 +10,6 @@
 | Wallet | `src/wallet.js`, `src/cards.js` | walk (`wallet`), probes |
 | Quick search | `quickpanel.js`, `src/quick.js` | walk (`otherWindows`), smoke |
 | Passkeys: unlocking Vault, and for websites | `src/passkeys.js`, `passkeyprompt.js`, `passkeys.js` | smoke (virtual authenticators), walk |
-| Site logos, updates, tray, start with Windows | `logos.js`, `updates.js`, `main.js` | smoke for logos; **updates, tray and the installed app are not covered** |
+| Site logos | `logos.js` | smoke (local test websites) |
+| Updates, the built app | `updates.js`, `main.js` | `packaged.mjs` (finds and downloads a real release; installs nothing) |
+| Tray, start with Windows, the installer itself | `main.js`, `package.json` | **not covered** |

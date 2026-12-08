@@ -72,6 +72,8 @@ module.exports = async function existingVault(ctx) {
       await d.lock();
       const byPasskey = await page.run(`return vault.unlockPasskey(${JSON.stringify(PASSKEY)}, ${JSON.stringify(PRF.toString('base64'))});`);
       check('the passkey that unlocked it still does', byPasskey.ok === true && byPasskey.items.length === want.payload.items.length, JSON.stringify(byPasskey).slice(0, 100));
+      // (unlocked behind the window's back: it starts over and finds the vault open)
+      win.webContents.reload(); await page.until("!document.getElementById('app').hidden"); await wait(400);
       await d.lock(); await d.unlock();
       await page.click('PayPal'); await page.click('Edit'); await page.type('#f-pw', 'changed-by-' + Date.now()); await page.click('Done'); await wait(300);
       check('after a save the file has the same form (fields, order, sizes, scrypt settings)', same(fileShape(here('vault.json')), shape(JSON.parse(original))));

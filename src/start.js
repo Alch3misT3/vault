@@ -6,10 +6,12 @@ $('#lockForm').addEventListener('submit', submitLock);
 $('#pw1').addEventListener('input', updateLockUI);
 $('#pw2').addEventListener('input', updateLockUI);
 $('#q').addEventListener('input', (e) => { state.query = e.target.value; renderList(); if (state.mode === 'view') renderDetail(); });
-$('#qClear').addEventListener('click', () => { $('#q').value = ''; state.query = ''; render(); $('#q').focus(); });
+function clearSearch() { $('#q').value = ''; state.query = ''; render(); $('#q').focus(); }
+$('#qClear').addEventListener('click', clearSearch);
 $('#addBtn').addEventListener('click', async (e) => {
   if (state.view === 'wallet') return walletAdd(e.currentTarget);
-  if (state.mode === 'view' || (await cancelEdit())) startNew();
+  if (editing() && !(await cancelEdit())) return;
+  startNew();
 });
 $('#lockBtn').addEventListener('click', lockNow);
 $('#moreBtn').addEventListener('click', moreMenu);

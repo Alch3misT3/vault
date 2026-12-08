@@ -55,27 +55,20 @@ api.onBrowserSave(async (reqId, req) => {
   const reply = (r) => api.browserSaved(reqId, r);
   if ($('#app').hidden || !req || typeof req.password !== 'string' || !req.password) return reply({ error: 'locked' });
   const now = Date.now();
-  const before = state.items;
-  const old = req.id ? before.find((x) => x.id === req.id && !x.deletedAt) : null;
+  const old = req.id ? live().find((x) => x.id === req.id) : null;
   if (req.id && !old) return reply({ error: 'missing' });
   let it;
   if (old) {
-    it = { ...old, password: req.password, updatedAt: now };
-    if (old.password !== req.password) {
-      it.pwChangedAt = now;
-      if (old.password) it.history = addHistory(old.history, { value: old.password, changedAt: now });
-    }
+    it = patched(old, { updatedAt: now, ...newPassword(old, req.password, now), pending: undefined }); // the site took a new password, so a change is done
     if (!old.username && req.username) it.username = req.username;
-    if (old.pending) delete it.pending; // the site took a new password, so the change is done
   } else {
     const title = String(req.host || '').replace(/^(accounts?|login|signin|signup|auth|id|secure|my|sso|www)\.(?=[^.]+\.[^.]+)/, '');
-    it = { ...blankDraft(), title, website: req.origin, username: req.username || '', password: req.password, pwChangedAt: now };
+    it = { ...blankAccount(), title, website: req.origin, username: req.username || '', password: req.password, pwChangedAt: now };
   }
   // A private address made for this sign-up belongs to the new account now.
-  const addr = (mail.st && mail.st.addresses || []).find((a) => !a.entryId && a.address.toLowerCase() === (it.username || '').toLowerCase());
+  const addr = mailAddresses().find((a) => !a.entryId && a.address.toLowerCase() === (it.username || '').toLowerCase());
   if (addr && !it.mailAddr) it.mailAddr = { id: addr.id, mode: addr.mode, service: addr.service };
-  state.items = (old ? before.map((x) => (x.id === it.id ? it : x)) : [...before, it]).sort(byTitle);
-  if (!(await persist())) { state.items = before; return reply({ error: 'save' }); }
+  if (!(await saveItems((old ? state.items.map((x) => (x.id === it.id ? it : x)) : [...state.items, it]).sort(byTitle)))) return reply({ error: 'save' });
   if (addr) mailApi('link', addr.id, it.id).then(loadMail);
   if (state.mode === 'view') render();
   toast(old ? `New password saved for ${it.title}` : `Saved ${it.title} from ${req.browser || 'the browser'}`);

@@ -9,8 +9,7 @@ const domainOf = (item) => { const l = item && window.loginLink(item); return l 
 const logoOf = (item) => (logos.on ? logos.map.get(domainOf(item)) : null) || null;
 
 // The site's real colour: from its logo, else the known brand colour, else a stable pick.
-function tileColor(item) {
-  if (item.wallet || item.wtype) return walletColor(item.wallet || item);
+function siteColor(item) {
   const lg = logoOf(item);
   return (lg && lg.color) || window.brandColor(item) || hashColor(item.title || item.website || '');
 }
@@ -32,13 +31,13 @@ function tileStyle(color) {
 }
 // The colour field behind the glass: the logo colour, kept in a range where text on the glass stays readable.
 function tintColor(item) {
-  const [hh, s, l] = rgbHsl(hexRgb(tileColor(item)));
+  const [hh, s, l] = rgbHsl(hexRgb(kindOf(item).color(item)));
   const dark = matchMedia('(prefers-color-scheme: dark)').matches;
   return hsl(hh, Math.min(s, 0.85), Math.max(dark ? 0.22 : 0.3, Math.min(l, dark ? 0.5 : 0.6)));
 }
 
-function tile(item, big) {
-  if (item.wallet || item.wtype) return walletTile(item, big);
+const tile = (it, big) => kindOf(it).tile(it, big);
+function siteTile(item, big) {
   const domain = domainOf(item);
   const lg = logoOf(item);
   const cls = 'tile' + (big ? ' big' : '');
@@ -47,7 +46,7 @@ function tile(item, big) {
     return h('div', { class: cls + ' logo' + (lg.size < (big ? 96 : 48) ? ' inset' : ''), style: `--tile:${lg.bg || '#ffffff'}`, 'data-domain': domain, 'aria-hidden': 'true' },
       h('img', { src: lg.src, alt: '', draggable: 'false' }));
   }
-  const t = tileStyle(tileColor(item));
+  const t = tileStyle(siteColor(item));
   return h('div', { class: cls, style: `--tile:${t.bg};--ink:${t.ink}`, 'data-domain': domain, 'aria-hidden': 'true' }, letterOf(item.title || item.website || '?'));
 }
 
@@ -87,7 +86,6 @@ async function setLogos(on) {
 api.onLogos(applyLogos);
 
 // The colour field behind the glass takes on the selected account's colour.
-let lastShownId = null;
 function setTint(item) {
   const name = item ? (item.title || item.website || '').trim() : '';
   const color = name ? tintColor(item) : '#0a6cff';

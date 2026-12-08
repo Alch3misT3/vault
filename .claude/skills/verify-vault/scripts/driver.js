@@ -14,6 +14,7 @@ const freeze = (seed) => `(() => {
   const Real = Date;
   window.Date = class extends Real { constructor(...a) { super(...(a.length ? a : [now])); } static now() { return now; } };
   window.__tick = (ms) => { now += ms; };
+  window.__reseed = (n) => { s = ${seed} * 100003 + n; }; // at every action, so one draw more or less doesn't shift all later ones
   const next = () => (s = (Math.imul(s, 1664525) + 1013904223) >>> 0);
   // Someone using the PC meanwhile must not close Vault's menus: only focus changes the script makes count.
   for (const ev of ['blur', 'focus']) window.addEventListener(ev, (e) => { if (e.isTrusted) e.stopImmediatePropagation(); }, true);
@@ -42,25 +43,28 @@ module.exports = function createDriver(ctx, outDir) {
   const record = !!outDir;
   if (record) fs.mkdirSync(outDir, { recursive: true });
 
+  let actions = 0;
   const on = (w) => {
     const run = (code) => w().webContents.executeJavaScript(`(async () => { ${PAGE} ${code} })()`);
     const J = JSON.stringify;
+    const act = (code) => run(`if (window.__reseed) window.__reseed(${++actions}); ${code}`);
     const page = {
       run,
+      reseed: () => act(''),
       get: (expr) => run(`return (${expr});`),
       see: (what) => run(`return !!find(${J(what)});`),
       text: (sel) => run(`const el = document.querySelector(${J(sel)}); return el ? el.textContent.replace(/\\s+/g, ' ').trim() : null;`),
-      click: (what, detail = 1) => run(`const el = need(${J(what)}); el.focus && el.focus(); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: ${detail} }));`).then(() => wait(60)),
-      double: (what) => run(`need(${J(what)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));`).then(() => wait(60)),
-      rightClick: (what) => run(`const el = need(${J(what)}); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 12 }));`).then(() => wait(90)),
-      type: (what, value) => run(`const el = need(${J(what)}); el.focus(); el.value = ${J(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));`).then(() => wait(30)),
-      check: (what, value = true) => run(`const el = document.querySelector(${J(what)}); el.checked = ${value}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));`).then(() => wait(30)),
+      click: (what, detail = 1) => act(`const el = need(${J(what)}); el.focus && el.focus(); el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: ${detail} }));`).then(() => wait(60)),
+      double: (what) => act(`need(${J(what)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));`).then(() => wait(60)),
+      rightClick: (what) => act(`const el = need(${J(what)}); const r = el.getBoundingClientRect(); el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: r.left + 40, clientY: r.top + 12 }));`).then(() => wait(90)),
+      type: (what, value) => act(`const el = need(${J(what)}); el.focus(); el.value = ${J(value)}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));`).then(() => wait(30)),
+      check: (what, value = true) => act(`const el = document.querySelector(${J(what)}); el.checked = ${value}; el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }));`).then(() => wait(30)),
       blur: () => run('document.activeElement && document.activeElement.blur();'),
       // 'Ctrl+Shift+E', 'Escape', 'ArrowDown'
       key: (combo) => {
         const parts = combo.split('+'); const key = parts.pop() || '+';
         const mod = { ctrlKey: parts.includes('Ctrl'), shiftKey: parts.includes('Shift'), altKey: parts.includes('Alt') };
-        return run(`(document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${J(key)}, bubbles: true, cancelable: true, ...${J(mod)} }));`).then(() => wait(60));
+        return act(`(document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: ${J(key)}, bubbles: true, cancelable: true, ...${J(mod)} }));`).then(() => wait(60));
       },
       until: async (expr, ms = 8000) => {
         const t0 = Date.now();
@@ -75,6 +79,10 @@ module.exports = function createDriver(ctx, outDir) {
     return page;
   };
   const page = on(() => win);
+  // Anything that goes wrong in a window counts, even when the screen looks fine.
+  app.on('web-contents-created', (_e, wc) => watch(wc));
+  const watch = (wc) => wc.on('console-message', (e) => { if (e.level === 'error' && !/Content Security Policy/.test(e.message)) console.log(`ERROR IN THE WINDOW  ${e.message}  (${String(e.sourceId).split('/').pop()}:${e.lineNumber})`); });
+  watch(win.webContents);
 
   // ---- the same clock and random numbers in every page, also after Vault locks and starts over ----
   let seed = 1000;
@@ -194,7 +202,7 @@ module.exports = function createDriver(ctx, outDir) {
   };
   const lock = async () => {
     const fresh = new Promise((r) => win.webContents.once('did-finish-load', r));
-    await page.click('#lockBtn').catch(() => {});
+    await page.run("need('#lockBtn').click();").catch((e) => { if (/not on screen/.test(e.message)) throw e; }); // (the window may be gone before it answers)
     await fresh;
     await page.until("!document.getElementById('lock').hidden");
     await wait(150);

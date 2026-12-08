@@ -3,35 +3,34 @@
 
 // ---------- import / export ----------
 async function importFlow() {
-  if (state.mode !== 'view' && !(await cancelEdit())) return;
+  if (editing() && !(await cancelEdit())) return;
   const file = await api.pickImport();
   if (!file) return;
   if (file.error) return toast(file.error);
   let incoming;
   try { incoming = window.transfer.parseImport(file.name, file.text); }
-  catch (err) { return confirmInfo('Can’t import this file', err.message || 'The file couldn’t be read.'); }
+  catch (err) { return askImport('Can’t import this file', err.message || 'The file couldn’t be read.'); }
   const { fresh, skipped } = window.transfer.dedupe(live(), incoming);
-  if (!fresh.length) return confirmInfo('Nothing new to import', skipped ? `All ${skipped} accounts in “${file.name}” are already in your vault.` : `No accounts were found in “${file.name}”.`);
+  if (!fresh.length) return askImport('Nothing new to import', skipped ? `All ${skipped} accounts in “${file.name}” are already in your vault.` : `No accounts were found in “${file.name}”.`);
 
-  const dlg = $('#importDlg');
-  $('#importTitle').textContent = `Import ${fresh.length} ${fresh.length === 1 ? 'account' : 'accounts'}?`;
-  $('#importBody').textContent = `From “${file.name}”.` + (skipped ? ` ${skipped} already in your vault will be skipped.` : '') +
-    ' Afterwards, delete the export file: it isn’t encrypted.';
-  $('#importGo').hidden = false;
-  dlg.querySelector('.btn-secondary').textContent = 'Cancel';
-  dlg.returnValue = '';
-  dlg.showModal();
-  $('#importGo').focus();
-  const ok = await new Promise((r) => dlg.addEventListener('close', () => r(dlg.returnValue === 'ok'), { once: true }));
-  if (!ok) return;
-  const before = state.items;
-  state.items = [...before, ...fresh].sort(byTitle);
-  if (!(await persist())) { state.items = before; return; }
+  const go = await askImport(`Import ${plural(fresh.length, 'account')}?`, `From “${file.name}”.` + (skipped ? ` ${skipped} already in your vault will be skipped.` : '') +
+    ' Afterwards, delete the export file: it isn’t encrypted.', true);
+  if (!go) return;
+  if (!(await saveItems([...state.items, ...fresh].sort(byTitle)))) return;
   state.selectedId = fresh.slice().sort(byTitle)[0].id;
   state.query = ''; $('#q').value = ''; state.view = 'all';
   state.animateRows = true;
   render();
-  toast(`Imported ${fresh.length} ${fresh.length === 1 ? 'account' : 'accounts'}`);
+  toast(`Imported ${plural(fresh.length, 'account')}`);
+}
+// canImport: a question; otherwise only something to know.
+async function askImport(title, body, canImport) {
+  const cancel = $('#importDlg .btn-secondary');
+  $('#importTitle').textContent = title;
+  $('#importBody').textContent = body;
+  $('#importGo').hidden = !canImport;
+  cancel.textContent = canImport ? 'Cancel' : 'OK';
+  return (await ask($('#importDlg'), canImport ? $('#importGo') : cancel)) === 'ok';
 }
 
 const EXPORT_TEXT = {
@@ -39,10 +38,11 @@ const EXPORT_TEXT = {
   json: 'Keeps every extra field separate. Bitwarden, Proton Pass and Vault itself can import it. The file is NOT encrypted.',
   backup: 'An encrypted copy of your vault, locked with your current master password. Keep it on a USB stick or cloud drive; restore it from the ••• menu.',
 };
-function exportFlow() {
+function exportFlow(kind) {
   if (state.mode !== 'view') return toast('Finish editing first');
   const dlg = $('#exportDlg');
   const form = $('#exportForm');
+  if (kind) form.querySelector(`input[value="${kind}"]`).checked = true;
   const fmt = () => form.querySelector('input[name="fmt"]:checked').value;
   const sync = () => {
     $('#exportBody').textContent = EXPORT_TEXT[fmt()];
@@ -81,10 +81,4 @@ async function restoreFlow() {
   const r = await api.restore();
   if (r.ok) { api.note('Backup restored · unlock to continue'); showLock(); }
   else if (r.error !== 'canceled') toast(r.error);
-}
-
-async function backupFlow() {
-  exportFlow();
-  const r = $('#exportForm').querySelector('input[value="backup"]');
-  r.checked = true; r.dispatchEvent(new Event('change'));
 }

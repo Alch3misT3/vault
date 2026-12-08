@@ -35,7 +35,7 @@ async function manualUpdateCheck() {
 async function installUpdate() {
   const st = await api.updateState();
   if (st.status === 'ready') {
-    if (state.mode !== 'view' && !(await cancelEdit())) return;
+    if (editing() && !(await cancelEdit())) return;
     toast('Restarting to update…');
   }
   api.installUpdate();

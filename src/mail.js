@@ -1,12 +1,11 @@
 'use strict';
-/* Vault — generated email addresses and their mail. Loaded after app.js and changes.js.
+/* Generated email addresses and their mail.
    The window never gets API keys, tokens or mailbox passwords: only addresses, states and messages.
    HTML mail is cleaned here, then shown in a sandboxed frame Vault serves itself (no scripts, no
    remote pictures, no forms); every link shows its real address before it opens in your browser. */
 
 const mailApi = (op, ...args) => api.mail(op, ...args);
-const mail = { st: null, messages: [], openId: null, as: 'html', loading: false };
-const MAIL_MODES = { temp: 'One-Time Inbox', alias: 'Hidden Address', domain: 'Your Domain' };
+const mail = { st: null, messages: [], openId: null, current: null, as: 'html' };
 const badgeText = (a) => (a.mode === 'temp' ? 'One-time inbox' : a.mode === 'alias' ? 'Hidden · ' + a.serviceName : 'Your domain');
 const MAIL_ERRORS = {
   auth: 'The service refused the key or password.', rate: 'The service is busy. Try again in a minute.', timeout: 'The service didn’t answer in time.',
@@ -17,31 +16,34 @@ const MAIL_ERRORS = {
   connect: 'Couldn’t connect to that mail server.', 'bad-dest': 'That copy address doesn’t look right.', 'no-zone': 'That domain isn’t in this token’s zones.',
 };
 const mailError = (e) => MAIL_ERRORS[(e && e.code) || e] || 'Something went wrong. Try again.';
-const mailAddrOf = (id) => (mail.st ? mail.st.addresses.find((a) => a.id === id) : null);
+const mailAddresses = () => (mail.st ? mail.st.addresses : []);
+const mailAddrOf = (id) => mailAddresses().find((a) => a.id === id) || null;
+const mailOwner = (m) => state.items.find((x) => x.mailAddr && x.mailAddr.id === m.addrId); // the account a message belongs to
+const unreadMail = () => mail.messages.filter((m) => !m.seen).length;
 const mailSetUp = () => !!mail.st && (mail.st.temp.on || Object.values(mail.st.alias.services).some((s) => s.on) || !!mail.st.domain);
 
+async function showMail(st) {
+  mail.st = st;
+  const list = await mailApi('list');
+  mail.messages = Array.isArray(list) ? list : []; // (Vault may have locked meanwhile)
+  if ($('#app').hidden) return;
+  renderList();
+  if (state.mode === 'view') renderDetail();
+}
 async function loadMail() {
   const r = await mailApi('state');
-  if (!r || r.error) return;
-  mail.st = r;
-  const list = await mailApi('list');
-  mail.messages = Array.isArray(list) ? list : [];
-  if (!$('#app').hidden) { renderList(); if (state.mode === 'view') renderDetail(); }
+  if (!r.error) await showMail(r);
 }
 api.onMail(async (st) => {
   if ($('#app').hidden) return;
   const before = new Set(mail.messages.map((m) => m.id));
-  mail.st = st;
-  const list = await mailApi('list');
-  mail.messages = Array.isArray(list) ? list : [];
+  await showMail(st);
   const fresh = mail.messages.filter((m) => !before.has(m.id));
   if (fresh.length) {
     const m = fresh[0];
-    const it = state.items.find((x) => x.mailAddr && x.mailAddr.id === m.addrId);
+    const it = mailOwner(m);
     toast(m.code ? `Code ${m.code}${it ? ' for ' + it.title : ''}` : `New mail${it ? ' for ' + it.title : ''}`);
   }
-  renderList();
-  if (state.mode === 'view') renderDetail();
 });
 // A link clicked inside an HTML mail: Vault stopped it; show where it goes first (then show the mail again).
 api.onMailLink(async (url) => { if (state.tool !== 'message') return; await confirmLink(url); if (state.tool === 'message') renderDetail(); });
@@ -131,7 +133,7 @@ function addressSection(it) {
 }
 
 function mailRow(m, compact) {
-  const it = state.items.find((x) => x.mailAddr && x.mailAddr.id === m.addrId);
+  const it = mailOwner(m);
   return h('button', { class: 'mail-row' + (m.seen ? '' : ' unread'), 'data-mail': m.id, onclick: () => openMessage(m.id) },
     h('span', { class: 'mail-dot', 'aria-hidden': 'true' }),
     h('div', { class: 'mail-text' },
@@ -146,7 +148,7 @@ const fmtMailDate = (t) => (Date.now() - t < DAY && new Date(t).getDate() === ne
 
 // ---------- reading a message (detail pane) ----------
 async function openMessage(id) {
-  if (state.mode !== 'view' && !(await cancelEdit())) return;
+  if (editing() && !(await cancelEdit())) return;
   mail.openId = id;
   state.tool = 'message';
   const m = await mailApi('get', id);
@@ -161,7 +163,7 @@ function closeMessage() { mail.openId = null; mail.current = null; state.tool = 
 function messageView() {
   const m = mail.current;
   if (!m) return [h('div', { class: 'detail-bar drag' }), blankView()];
-  const it = state.items.find((x) => x.mailAddr && x.mailAddr.id === m.addrId);
+  const it = mailOwner(m);
   const bar = h('div', { class: 'detail-bar drag' },
     m.html ? h('div', { class: 'segmented mail-seg', role: 'radiogroup', 'aria-label': 'Show as' },
       ['html', 'text'].map((k) => h('label', {}, h('input', { type: 'radio', name: 'mailAs', value: k, checked: mail.as === k, onchange: () => { mail.as = k; renderDetail(); } }), h('span', {}, k === 'html' ? 'Formatted' : 'Plain Text')))) : null,
@@ -176,7 +178,7 @@ function messageView() {
       it ? h('div', {}, h('span', { class: 'mail-k' }, 'Account'), h('a', { href: '#', onclick: (e) => { e.preventDefault(); select(it.id); } }, it.title)) : null));
   const code = m.code ? h('div', { class: 'mail-code', id: 'mailCode' },
     h('div', {}, h('div', { class: 'mail-code-label' }, 'Code in this message'), h('div', { class: 'mail-code-value' }, m.code)),
-    h('button', { class: 'btn-primary', id: 'mailCodeCopy', onclick: (e) => copy(m.code, true, 'Code', null, null) }, icon('i-copy'), 'Copy')) : null;
+    h('button', { class: 'btn-primary', id: 'mailCodeCopy', onclick: () => copy(m.code, true, 'Code') }, icon('i-copy'), 'Copy')) : null;
   let body;
   if (mail.as === 'html' && m.html) {
     const clean = sanitizeMail(m.html);
@@ -274,16 +276,19 @@ function mailListRows() {
   const q = state.query.trim().toLowerCase();
   return mail.messages.filter((m) => !q || [m.subject, m.from.name, m.from.address, m.snippet].join(' ').toLowerCase().includes(q));
 }
-function mailHasView() { return mailSetUp() || mail.messages.length > 0; }
+const mailHasView = () => mailSetUp() || mail.messages.length > 0;
+function moveInMail(delta) {
+  const rows = mailListRows();
+  if (!rows.length) return;
+  const i = rows.findIndex((m) => m.id === mail.openId);
+  return openMessage(rows[Math.max(0, Math.min(rows.length - 1, i + delta))].id);
+}
 function renderMailList(list) {
   const rows = mailListRows();
   const q = state.query.trim();
-  const unread = mail.messages.filter((m) => !m.seen).length;
-  $('#listMeta').textContent = q ? `${rows.length} ${rows.length === 1 ? 'Result' : 'Results'}` : `Mail · ${mail.messages.length} ${mail.messages.length === 1 ? 'message' : 'messages'}${unread ? ` · ${unread} new` : ''}`;
-  const pill = list.querySelector(':scope > .list-sel');
-  for (const c of [...list.children]) if (c !== pill) c.remove();
-  list.append(...rows.map((m) => {
-    const it = state.items.find((x) => x.mailAddr && x.mailAddr.id === m.addrId);
+  $('#listMeta').textContent = q ? plural(rows.length, 'Result') : `Mail · ${plural(mail.messages.length, 'message')}${unreadMail() ? ` · ${unreadMail()} new` : ''}`;
+  replaceRows(list, rows.map((m) => {
+    const it = mailOwner(m);
     const a = mailAddrOf(m.addrId);
     return h('li', { class: 'row mail-li' + (m.seen ? '' : ' unread'), role: 'option', id: 'row-' + m.id, 'data-id': m.id, 'aria-selected': String(mail.openId === m.id), onclick: () => openMessage(m.id) },
       it ? tile(it) : h('div', { class: 'tile tool-tile small-tool', 'aria-hidden': 'true' }, icon('i-mail')),
@@ -291,8 +296,7 @@ function renderMailList(list) {
         h('div', { class: 'row-title' }, m.seen ? null : h('span', { class: 'mail-dot', 'aria-hidden': 'true' }), m.subject || '(no subject)'),
         h('div', { class: 'row-sub' }, m.code ? h('span', { class: 'mail-code-chip' }, m.code) : null, [m.from.name || m.from.address, it ? it.title : a ? a.address : null].filter(Boolean).join(' · '))));
   }));
-  if (!rows.length) list.append(h('li', { class: 'empty-list' }, h('strong', {}, q ? 'No results' : 'No mail yet'),
-    q ? `Nothing matches “${q}”.` : mailSetUp() ? 'Mail to your generated addresses shows up here while Vault is unlocked.' : 'Set up generated email addresses in ••• → Email Addresses.'));
+  if (!rows.length) list.append(q ? noResults(q) : emptyRow('No mail yet', mailSetUp() ? 'Mail to your generated addresses shows up here while Vault is unlocked.' : 'Set up generated email addresses in ••• → Email Addresses.'));
   placePill(list, '.list-sel', mail.openId ? document.getElementById('row-' + mail.openId) : null, 'y');
 }
 function mailBlankView() {
@@ -316,7 +320,6 @@ const KEY_HELP = {
   addy: ['addy.io', 'In addy.io, open Settings → API and create a key.', 'https://app.addy.io/settings/api'],
   relay: ['Firefox Relay', 'In Firefox Relay, open Settings and copy your API key.', 'https://relay.firefox.com/accounts/settings/'],
 };
-const CF_STEPS = ['token', 'routing', 'secret', 'roundtrip', 'dest'];
 const CF_STEP_TEXT = {
   token: 'The token can see your domain', routing: 'Email Routing is on', secret: 'The Worker refuses requests without the secret',
   roundtrip: 'A test message went through: encrypted, stored, fetched, opened and deleted', dest: 'The copy address is verified',

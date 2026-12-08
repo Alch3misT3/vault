@@ -7,9 +7,8 @@ const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 async function showLock() {
   const seq = ++lockSeq;
   // Secrets leave memory at once; the window then sinks away before the lock card rises.
-  state.breach = new Map(); state.ui = { changeQueue: null, emailChange: null }; state.tool = null; state.changeAwait = null;
+  Object.assign(state, emptyState());
   Object.assign(mail, { st: null, messages: [], openId: null, current: null });
-  state.items = []; state.sitePasskeys = []; state.wallet = []; state.selectedId = null; state.draft = null; state.mode = 'view'; state.reveal.clear(); state.query = ''; state.view = 'all'; state.showHistory = false;
   logos.map.clear();
   window.fx.closeMenu();
   const appEl = $('#app');

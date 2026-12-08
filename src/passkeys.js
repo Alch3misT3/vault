@@ -131,8 +131,6 @@ api.onSitePasskeys(async () => {
 function passkeyDetail(it) {
   const p = it.passkey;
   const link = window.loginLink(it);
-  const bar = h('div', { class: 'detail-bar drag' },
-    h('button', { class: 'glass-btn glass danger-text', onclick: () => deletePasskey(it) }, 'Delete'));
   const hero = h('div', { class: 'hero' }, tile(it, true),
     h('div', { class: 'hero-text' }, h('h1', {}, p.rpId), h('div', { class: 'hero-sub' }, 'Passkey')),
     link ? h('button', { class: 'btn-primary', onclick: () => openLink(link.url), title: link.url }, icon('i-open'), 'Open Website') : null);
@@ -144,7 +142,7 @@ function passkeyDetail(it) {
     row('Created', fmtDate(p.created)),
     row('Last used', p.lastUsed ? fmtDate(p.lastUsed) : 'Not yet'));
   const note = h('p', { class: 'pk-detail-note' }, 'Sign in on this site in Chrome or Edge with the Vault extension: Vault asks you to confirm, then signs in. The passkey’s key never leaves Vault.');
-  return [bar, h('div', { class: 'detail-scroll' }, h('div', { class: 'detail-inner' }, hero, group, note))];
+  return [detailBar(barButton('Delete', () => deletePasskey(it), { cls: ' danger-text' })), detailBody('', hero, group, note)];
 }
 
 async function deletePasskey(it) {
@@ -157,3 +155,8 @@ async function deletePasskey(it) {
   render();
   toast('Passkey deleted');
 }
+
+KINDS.passkey = {
+  sub: (it) => it.username || 'Passkey', childSub: () => 'Passkey', tile: siteTile, color: siteColor, detail: passkeyDetail, remove: deletePasskey,
+  menu: (it) => [{ label: 'Open Website', run: () => openSite(it) }, 'sep', { label: 'Delete Passkey…', danger: true, run: () => deletePasskey(it) }],
+};

@@ -1,6 +1,5 @@
 'use strict';
-/* Vault — password changes, the change queue, the breach check and Change Email Everywhere.
-   Loaded after app.js and uses its helpers (state, h, icon, persist, updateItem, toast, …).
+/* Password changes, the change queue, the breach check and Change Email Everywhere.
    Vault never changes anything on a site by itself: it opens the site's own page, the extension can
    fill the fields when you click, and you press the site's save button. */
 
@@ -8,8 +7,7 @@
 // The new password is saved on the account as "pending" (encrypted, on disk) before anything opens,
 // so a crash or a closed window loses nothing. The current password stays in use until you confirm.
 async function changePassword(it) {
-  if (!it || it.deletedAt || it.passkey) return;
-  if (state.mode !== 'view' && !(await cancelEdit())) return;
+  if (editing() && !(await cancelEdit())) return;
   let cur = state.items.find((x) => x.id === it.id);
   if (!cur) return;
   if (!cur.pending) {
@@ -32,27 +30,19 @@ window.addEventListener('focus', () => {
   askChangeResult(it);
 });
 
-function askChangeResult(it) {
-  const dlg = $('#changeDlg');
+async function askChangeResult(it) {
   const site = (window.siteOfItem(it) || {}).host || it.title;
   $('#changeTitle').textContent = `Did the change on ${site} work?`;
   $('#changeBody').textContent = 'Choose It Worked only if the site confirmed the new password. Vault then uses it and keeps the old one in the history. Otherwise Vault keeps the old one.';
-  dlg.returnValue = '';
-  dlg.showModal();
-  $('#changeLater').focus(); // Enter never confirms a change by accident
-  dlg.addEventListener('close', () => {
-    const v = dlg.returnValue;
-    if (v === 'yes' || v === 'no') answerChange(state.items.find((x) => x.id === it.id), v === 'yes');
-    else if (state.changeAwait) state.changeAwait.at = Date.now(); // not yet: ask again next time
-  }, { once: true });
+  const answer = await ask($('#changeDlg'), $('#changeLater')); // Enter never confirms a change by accident
+  if (answer === 'yes' || answer === 'no') answerChange(state.items.find((x) => x.id === it.id), answer === 'yes');
+  else if (state.changeAwait) state.changeAwait.at = Date.now(); // not yet: ask again next time
 }
 
 async function answerChange(it, worked) {
   if (!it || !it.pending) return;
   const now = Date.now();
-  const patch = worked
-    ? { password: it.pending.value, pending: undefined, pwChangedAt: now, updatedAt: now, history: it.password ? addHistory(it.history, { value: it.password, changedAt: now }) : it.history }
-    : { pending: undefined, updatedAt: now };
+  const patch = { pending: undefined, ...(worked ? newPassword(it, it.pending.value, now) : {}), updatedAt: now };
   state.reveal.clear();
   const ok = await updateItem(it, patch, worked ? 'New password saved · the old one is in the history' : 'Kept the old password');
   if (state.changeAwait && state.changeAwait.id === it.id) state.changeAwait = null;
@@ -64,6 +54,7 @@ async function answerChange(it, worked) {
 // ---------- the change queue (Security view) ----------
 // Breached first, then reused, weak, and older than a year. The queue's progress is kept in the vault.
 const queue = () => state.ui.changeQueue;
+const toFix = () => live().filter((i) => health().has(i.id) && window.siteOfItem(i));
 const queueCurrent = () => { const q = queue(); return q && q.pos < q.ids.length ? q.ids[q.pos] : null; };
 async function saveQueue(q) {
   state.ui.changeQueue = q;
@@ -72,9 +63,7 @@ async function saveQueue(q) {
 }
 
 function startQueue() {
-  const hm = health();
-  const sev = (i) => Math.min(...hm.get(i.id).map((x) => SEVERITY[x.kind]));
-  const ids = live().filter((i) => hm.has(i.id) && window.siteOfItem(i)).sort((a, b) => sev(a) - sev(b) || byTitle(a, b)).map((i) => i.id);
+  const ids = toFix().sort(worstFirst).map((i) => i.id);
   if (!ids.length) { toast('Nothing to change'); return; }
   const q = { ids, pos: 0, done: [], skipped: [], startedAt: Date.now() };
   saveQueue(q).then(() => { skipResolved(); showQueueItem(); });
@@ -137,19 +126,17 @@ function queueDoneView() {
   return [h('div', { class: 'detail-bar drag' }), h('div', { class: 'blank', id: 'queueDone' }, h('div', {},
     h('div', { class: 'app-icon small glyph', 'aria-hidden': 'true' }, icon('i-check')),
     h('h2', {}, 'Queue finished'),
-    h('p', {}, `${q.done.length} ${q.done.length === 1 ? 'password' : 'passwords'} changed${q.skipped.length ? `, ${q.skipped.length} skipped` : ''}.`),
+    h('p', {}, `${plural(q.done.length, 'password')} changed${q.skipped.length ? `, ${q.skipped.length} skipped` : ''}.`),
     h('div', { class: 'blank-actions' }, h('button', { class: 'btn-primary', onclick: () => queueStep('close') }, 'Done'))))];
 }
 
 // The line above the Security list: start the queue, or pick it up where you left off.
 function renderListTool() {
   const box = $('#listTool');
-  if (!box) return;
   const q = queue();
   // (hidden while the queue's own strip is on screen: one place shows the progress)
   const show = state.view === 'security' && !state.query.trim() && !(q && queueCurrent() && state.selectedId === queueCurrent() && state.mode === 'view' && !state.tool);
-  const count = live().filter((i) => health().has(i.id) && window.siteOfItem(i)).length;
-  if (!show || (!q && !count)) { box.hidden = true; box.replaceChildren(); return; }
+  if (!show || (!q && !toFix().length)) { box.hidden = true; box.replaceChildren(); return; }
   box.hidden = false;
   if (q && q.pos < q.ids.length) {
     box.replaceChildren(h('div', { class: 'list-tool-text' }, h('strong', {}, 'Change queue'), h('span', {}, `${q.pos} of ${q.ids.length} done`)),

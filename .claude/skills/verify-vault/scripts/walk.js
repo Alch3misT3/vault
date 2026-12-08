@@ -68,7 +68,7 @@ module.exports = async function walk(ctx) {
       await page.key('Escape'); await wait(250);
       for (const c of ['new', 'find', 'import', 'export', 'backup', 'generator', 'browser', 'change-password', 'passkeys', 'check-updates']) {
         ctx.smokeIO.importPath = path.join(app.getAppPath(), 'test-fixtures', 'apple.csv');
-        win.webContents.send('menu', c); await wait(350); await snap('app-menu-' + c);
+        await page.reseed(); win.webContents.send('menu', c); await wait(350); await snap('app-menu-' + c);
         if (await page.get("!!document.querySelector('dialog[open]')")) await page.run("document.querySelector('dialog[open]').close('');");
         else if (c === 'new') await page.key('Escape');
         await wait(150);

@@ -1,7 +1,8 @@
 'use strict';
-/* Messages, copying, links, questions: the small things every screen uses. */
+/* Messages, copying, links, questions, menus: the small things every screen uses. */
 
 const fmtDate = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+const plural = (n, one) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 let toastTimer;
 function toast(msg) {
@@ -31,50 +32,30 @@ function confirmCopy(btn, row) {
 }
 
 function openLink(url) {
-  if (!url) return;
   api.open(url);
   toast('Opening in your browser…');
 }
+function openSite(it) { const l = window.loginLink(it); if (l) openLink(l.url); }
 
-function confirmAlert(title, body, okLabel, danger) {
-  const dlg = $('#alert');
-  $('#alertTitle').textContent = title;
-  $('#alertBody').textContent = body;
-  const ok = $('#alertOk');
-  ok.textContent = okLabel;
-  ok.className = danger ? 'btn-danger' : 'btn-primary';
+// ---------- dialogs ----------
+// Shows a dialog from index.html; answers with the value of the button that closed it ('' for Esc).
+function ask(dlg, focus) {
   dlg.returnValue = '';
   dlg.showModal();
-  dlg.querySelector('.btn-secondary').focus();
-  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue === 'ok'), { once: true }));
+  focus.focus();
+  return new Promise((resolve) => dlg.addEventListener('close', () => resolve(dlg.returnValue), { once: true }));
+}
+async function confirmAlert(title, body, okLabel, danger) {
+  $('#alertTitle').textContent = title;
+  $('#alertBody').textContent = body;
+  $('#alertOk').textContent = okLabel;
+  $('#alertOk').className = danger ? 'btn-danger' : 'btn-primary';
+  return (await ask($('#alert'), $('#alert .btn-secondary'))) === 'ok';
 }
 
-function confirmInfo(title, body) {
-  const dlg = $('#importDlg');
-  $('#importTitle').textContent = title;
-  $('#importBody').textContent = body;
-  $('#importGo').hidden = true;
-  dlg.querySelector('.btn-secondary').textContent = 'OK';
-  dlg.showModal();
-}
-
-function valueRow({ label, value, secret, id, link, copyName, badge }) {
-  const shown = !secret || state.reveal.has(id);
-  const empty = !value;
-  let valueEl;
-  if (empty) valueEl = h('div', { class: 'f-value muted' }, 'None');
-  else if (link) valueEl = h('a', { class: 'f-value link', href: '#', onclick: (e) => { e.preventDefault(); e.stopPropagation(); openLink(link); } }, value);
-  else valueEl = h('div', { class: 'f-value' + (secret ? (shown ? ' secret' : ' dots') : '') + (badge ? ' with-badge' : ''), title: secret && !shown ? 'Click to copy' : null }, shown ? value : '•'.repeat(Math.min(14, Math.max(8, value.length))), badge || null);
-
-  const actions = h('div', { class: 'row-actions' },
-    secret && !empty ? h('button', {
-      class: 'mini-btn', title: shown ? 'Hide' : 'Show', 'aria-label': shown ? `Hide ${label}` : `Show ${label}`,
-      onclick: (e) => { e.stopPropagation(); shown ? state.reveal.delete(id) : state.reveal.add(id); renderDetail(); },
-    }, icon(shown ? 'i-eye-off' : 'i-eye')) : null,
-    !empty ? h('button', { class: 'mini-btn', 'data-copy': '', title: 'Copy', 'aria-label': `Copy ${label}`, onclick: (e) => { e.stopPropagation(); copy(value, secret, copyName || label, e.currentTarget, e.currentTarget.closest('.field-row')); } }, icon('i-copy')) : null);
-
-  return h('div', {
-    class: 'field-row' + (empty || link ? '' : ' clickable'),
-    onclick: empty || link ? null : (e) => copy(value, secret, copyName || label, e.currentTarget.querySelector('[data-copy]'), e.currentTarget),
-  }, h('div', { class: 'f-label' }, label), valueEl, actions);
+// ---------- menus ----------
+// items: [{ label, key, danger, checked, run } | 'sep' | null]; at: where (fx.js). Runs what was chosen.
+async function chooseFrom(items, at) {
+  const run = await window.fx.menu(items.map((x) => (x && x.run ? { ...x, value: x.run } : x)), at);
+  if (run) await run();
 }

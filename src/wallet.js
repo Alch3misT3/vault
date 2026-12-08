@@ -1,5 +1,4 @@
 'use strict';
-/* global state, api, h, icon, $, toast, copy, valueRow, render, renderList, renderDetail, confirmAlert, fmtDate, setView */
 // Wallet: payment cards and addresses, kept in the encrypted vault next to the accounts but in a
 // list of their own, so the password checks never see them. Keep as many as you like, each with its
 // own name ("Home", "Work 1", "Business Visa"); every field copies with a click, and the browser
@@ -78,31 +77,22 @@ function payCard(e) {
 
 function walletDetail(it) {
   const e = it.wallet;
-  const bar = h('div', { class: 'detail-bar drag' },
-    h('button', { class: 'glass-btn glass danger-text', onclick: () => deleteWallet(it) }, 'Delete'),
-    h('button', { class: 'glass-btn glass', onclick: () => walletEdit(it), title: 'Edit or rename (Ctrl+E)' }, 'Edit'));
+  const bar = detailBar(barButton('Delete', () => deleteWallet(it), { cls: ' danger-text' }), barButton('Edit', () => walletEdit(it), { title: 'Edit or rename (Ctrl+E)' }));
   const hero = h('div', { class: 'hero' }, walletTile(it, true),
     h('div', { class: 'hero-text' }, h('h1', {}, it.title), h('div', { class: 'hero-sub' }, e.wtype === 'card' ? cardBrand(e.number) : 'Address')),
     e.wtype === 'address' && addressText(e) ? h('button', { class: 'btn-primary', id: 'copyAddress', onclick: (ev) => copy(addressText(e), false, 'Address', ev.currentTarget, null) }, icon('i-copy'), 'Copy Address') : null);
   const rows = WALLET_FIELDS[e.wtype].map((f) => {
     const raw = e[f.k] || '';
     if (!raw && f.optional) return null;
-    const shown = f.k === 'number' && raw && state.reveal.has(it.id + ':number') ? groupDigits(raw) : raw;
-    const row = valueRow({ label: f.label, value: shown, secret: !!f.secret, id: it.id + ':' + f.k, copyName: f.label });
-    if (f.k === 'number' && raw) { // copy the digits only, whatever is shown
-      for (const btn of row.querySelectorAll('[data-copy]')) btn.onclick = (ev) => { ev.stopPropagation(); copy(digits(raw), true, f.label, ev.currentTarget, row); };
-      row.onclick = (ev) => copy(digits(raw), true, f.label, row.querySelector('[data-copy]'), ev.currentTarget);
-    }
-    if (f.mono) row.classList.add('mono-row');
-    return row;
+    const id = it.id + ':' + f.k;
+    const number = f.k === 'number'; // shown in groups, copied as digits
+    return valueRow({ label: f.label, value: number && state.reveal.has(id) ? groupDigits(raw) : raw, copyValue: number ? digits(raw) : raw, secret: !!f.secret, id, mono: f.mono });
   });
-  const notes = e.notes ? [h('div', { class: 'section-label' }, 'Notes'), h('div', { class: 'group' }, h('div', { class: 'notes-view' }, e.notes))] : [];
   const meta = h('div', { class: 'meta' }, `Added ${fmtDate(e.createdAt)}` + (e.updatedAt && e.updatedAt !== e.createdAt ? ` · Edited ${fmtDate(e.updatedAt)}` : ''));
   const tip = h('p', { class: 'pk-detail-note' }, e.wtype === 'card'
     ? 'On a checkout page, click the card number box: the Vault extension offers your cards and fills the number, name, expiry and code.'
     : 'On a checkout or sign-up page, click an address box: the Vault extension offers your addresses and fills every line.');
-  return [bar, h('div', { class: 'detail-scroll' }, h('div', { class: 'detail-inner' }, hero,
-    e.wtype === 'card' ? payCard(e) : null, h('div', { class: 'group' }, ...rows), ...notes, meta, tip))];
+  return [bar, detailBody('', hero, e.wtype === 'card' ? payCard(e) : null, h('div', { class: 'group' }, ...rows), ...notesSection(e.notes), meta, tip)];
 }
 
 // ---------- add, edit, rename, delete ----------
@@ -112,40 +102,31 @@ function nextWalletName(type) {
   for (let i = 1; ; i++) if (!used.has(`${base} ${i}`.toLowerCase())) return `${base} ${i}`;
 }
 async function walletAdd(btn) {
-  if (state.mode !== 'view' && !(await cancelEdit())) return;
-  const pick = await window.fx.menu([{ label: 'New Card', value: 'card' }, { label: 'New Address', value: 'address' }], { anchor: btn, align: 'start', label: 'Add to Wallet' });
-  if (pick) walletNew(pick);
+  if (editing() && !(await cancelEdit())) return;
+  await chooseFrom([{ label: 'New Card', run: () => walletNew('card') }, { label: 'New Address', run: () => walletNew('address') }], { anchor: btn, align: 'start', label: 'Add to Wallet' });
 }
 function walletNew(type) {
   const now = Date.now();
-  state.draft = { id: window.transfer.uid(), wtype: type, name: nextWalletName(type), notes: '', createdAt: now, updatedAt: now };
-  for (const f of WALLET_FIELDS[type]) state.draft[f.k] = '';
-  state.draftBase = JSON.stringify(state.draft);
-  state.mode = 'wnew';
+  const blank = Object.fromEntries(WALLET_FIELDS[type].map((f) => [f.k, '']));
+  beginEdit('wnew', { id: window.transfer.uid(), wtype: type, name: nextWalletName(type), notes: '', createdAt: now, updatedAt: now, ...blank });
   render();
   setTimeout(() => { const el = $('#w-name'); if (el) { el.focus(); el.select(); } }, 30);
 }
 function walletEdit(it) {
-  state.draft = { ...it.wallet };
-  state.draftBase = JSON.stringify(state.draft);
-  state.mode = 'wedit';
+  beginEdit('wedit', { ...it.wallet });
   render();
-  setTimeout(() => { const el = $('#w-name'); if (el) el.focus(); }, 30);
+  focusSoon('#w-name');
 }
-const walletDirty = () => !!state.draft && JSON.stringify(state.draft) !== state.draftBase;
 
 function walletEditView() {
   const d = state.draft;
-  const bar = h('div', { class: 'detail-bar drag' },
-    h('button', { class: 'glass-btn glass', onclick: cancelEdit }, 'Cancel'),
-    h('button', { class: 'btn-primary', id: 'w-done', onclick: walletSave, title: 'Save (Ctrl+S)' }, 'Done'));
   const hero = h('div', { class: 'hero' }, h('div', { id: 'heroTile' }, walletTile(d, true)),
     h('div', { class: 'hero-text' },
       h('input', { id: 'w-name', class: 'in title-in', value: d.name, placeholder: d.wtype === 'card' ? 'Name, e.g. Work Visa' : 'Name, e.g. Home', 'aria-label': 'Name', spellcheck: 'false',
         oninput: (e) => { d.name = e.target.value; } })));
   const rows = WALLET_FIELDS[d.wtype].map((f) => {
     const input = h('input', {
-      id: 'w-' + f.k, class: 'in' + (f.secret ? ' secret' : '') + (f.mono ? ' mono' : ''), type: f.secret && !d['_show_' + f.k] ? 'password' : 'text',
+      id: 'w-' + f.k, class: 'in' + (f.secret ? ' secret' : '') + (f.mono ? ' mono' : ''), type: f.secret ? 'password' : 'text',
       value: f.k === 'number' ? groupDigits(d[f.k]) : d[f.k] || '', placeholder: f.ph || '', 'aria-label': f.label, spellcheck: 'false', autocomplete: 'off',
       inputmode: f.numeric ? 'numeric' : null,
       oninput: (e) => {
@@ -157,43 +138,32 @@ function walletEditView() {
     });
     const tools = h('div', { class: 'edit-tools' }, f.secret ? h('button', {
       class: 'mini-btn', title: 'Show', 'aria-label': 'Show ' + f.label,
-      onclick: () => { d['_show_' + f.k] = !d['_show_' + f.k]; input.type = d['_show_' + f.k] ? 'text' : 'password'; },
+      onclick: () => { input.type = input.type === 'password' ? 'text' : 'password'; },
     }, icon('i-eye')) : null);
     return h('div', { class: 'field-row' }, h('label', { class: 'f-label', for: 'w-' + f.k }, f.label), input, tools);
   });
   const notes = h('div', { class: 'group notes-edit' },
     h('textarea', { class: 'in', id: 'w-notes', placeholder: d.wtype === 'card' ? 'Notes, e.g. for subscriptions only' : 'Notes, e.g. delivery instructions', 'aria-label': 'Notes', oninput: (e) => { d.notes = e.target.value; } }, d.notes || ''));
-  const danger = state.mode === 'wedit' ? h('div', { class: 'group danger-zone' },
-    h('button', { class: 'delete-row', onclick: () => deleteWallet(state.wallet.find((x) => x.wallet.id === d.id)) }, d.wtype === 'card' ? 'Delete Card' : 'Delete Address')) : null;
-  return [bar, h('div', { class: 'detail-scroll edit' }, h('div', { class: 'detail-inner' },
-    hero, h('div', { class: 'group' }, ...rows), h('div', { class: 'section-label' }, 'Notes'), notes, danger))];
+  return editPane('w-done', hero, h('div', { class: 'group' }, ...rows), h('div', { class: 'section-label' }, 'Notes'), notes,
+    state.mode === 'wedit' ? deleteRow(d.wtype === 'card' ? 'Delete Card' : 'Delete Address', () => deleteWallet(current())) : null);
 }
 
 async function walletSave() {
   const d = state.draft;
-  for (const k of Object.keys(d)) if (k.startsWith('_show_')) delete d[k];
   d.name = (d.name || '').trim() || nextWalletName(d.wtype);
   for (const f of WALLET_FIELDS[d.wtype]) d[f.k] = String(d[f.k] || '').trim();
   if (d.wtype === 'card') {
     d.number = digits(d.number);
     d.exp = normExp(d.exp);
-    if (d.number && !luhnOk(d.number)) {
-      const el = $('#w-number'); if (el) { el.classList.add('field-error'); el.focus(); }
-      toast('That card number doesn’t look right. Check the digits.');
-      return;
-    }
-    if (d.exp && !/^\d{2}\/\d{2}$/.test(d.exp)) {
-      const el = $('#w-exp'); if (el) { el.classList.add('field-error'); el.focus(); }
-      toast('Write the expiry date as MM/YY');
-      return;
-    }
+    if (d.number && !luhnOk(d.number)) return refuse('#w-number', 'That card number doesn’t look right. Check the digits.');
+    if (d.exp && !/^\d{2}\/\d{2}$/.test(d.exp)) return refuse('#w-exp', 'Write the expiry date as MM/YY');
   }
   d.notes = (d.notes || '').replace(/\s+$/, '');
   d.updatedAt = Date.now();
   const list = state.wallet.map((x) => x.wallet);
   const next = state.mode === 'wnew' ? [...list, d] : list.map((x) => (x.id === d.id ? d : x));
   if (!(await saveWallet(next))) return;
-  state.mode = 'view'; state.draft = null; state.draftBase = null;
+  endEdit();
   state.selectedId = 'w-' + d.id;
   state.reveal.clear();
   render();
@@ -201,28 +171,28 @@ async function walletSave() {
 }
 
 async function deleteWallet(it) {
-  if (!it) return;
   const e = it.wallet;
   if (!(await confirmAlert(`Delete “${it.title}”?`, `The ${e.wtype === 'card' ? 'card' : 'address'} goes from Vault for good. This can’t be undone.`, 'Delete', true))) return;
   if (!(await saveWallet(state.wallet.map((x) => x.wallet).filter((x) => x.id !== e.id)))) return;
-  state.mode = 'view'; state.draft = null;
+  endEdit();
   state.selectedId = null;
   render();
   toast('Deleted');
 }
 
-// Right-click on a Wallet row: copy any field straight from the list.
-async function walletRowMenu(it, ev) {
+// Right-click: copy any field straight from the list.
+function walletMenu(it) {
   const e = it.wallet;
-  const items = WALLET_FIELDS[e.wtype].filter((f) => e[f.k]).map((f) => ({ label: 'Copy ' + f.label, value: 'copy:' + f.k }));
-  if (e.wtype === 'address' && addressText(e)) items.unshift({ label: 'Copy Address', value: 'copy:all' });
-  items.push('sep', { label: 'Edit or Rename', value: 'edit' }, { label: 'Delete…', value: 'delete', danger: true });
-  const pick = await window.fx.menu(items, { x: ev.clientX, y: ev.clientY, label: it.title });
-  if (!pick) return;
-  if (pick === 'edit') { state.selectedId = it.id; return walletEdit(it); }
-  if (pick === 'delete') return deleteWallet(it);
-  const k = pick.slice(5);
-  const f = WALLET_FIELDS[e.wtype].find((x) => x.k === k);
-  if (k === 'all') return copy(addressText(e), false, 'Address');
-  copy(k === 'number' ? digits(e.number) : e[k], !!f.secret, f.label);
+  return [
+    e.wtype === 'address' && addressText(e) && { label: 'Copy Address', run: () => copy(addressText(e), false, 'Address') },
+    ...WALLET_FIELDS[e.wtype].filter((f) => e[f.k]).map((f) => ({ label: 'Copy ' + f.label, run: () => copy(f.k === 'number' ? digits(e.number) : e[f.k], !!f.secret, f.label) })),
+    'sep',
+    { label: 'Edit or Rename', run: () => { state.selectedId = it.id; walletEdit(it); } },
+    { label: 'Delete…', danger: true, run: () => deleteWallet(it) }];
 }
+
+const walletEditor = { view: walletEditView, save: walletSave };
+KINDS.wallet = {
+  sub: (it) => it.username, childSub: (it) => it.username, tile: walletTile, color: (it) => walletColor(it.wallet || it),
+  detail: walletDetail, menu: walletMenu, edit: walletEdit, remove: deleteWallet,
+};

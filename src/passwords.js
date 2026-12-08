@@ -100,14 +100,13 @@ const GEN_TEXT = {
   random: 'Fully random characters. The strongest per character, but hard to type by hand.',
   words: 'Random words you can read and type easily, e.g. for a Wi-Fi or a TV login.',
 };
-// forEdit: resolves with the chosen password; from the menu it copies it instead.
-function generatorFlow(forEdit) {
-  const dlg = $('#genDlg');
+// Answers with the password the user chose, or null.
+async function chooseGenerated(okLabel) {
   const form = $('#genForm');
   const s = genSettings();
   const radios = form.querySelectorAll('input[name="gstyle"]');
   radios.forEach((r) => { r.checked = r.value === s.style; });
-  const sync = (regen = true) => {
+  const sync = () => {
     s.style = form.querySelector('input[name="gstyle"]:checked').value;
     const words = s.style === 'words';
     $('#genLenRow').hidden = s.style === 'apple';
@@ -119,21 +118,16 @@ function generatorFlow(forEdit) {
     $('#genLenVal').textContent = len.value;
     $('#genSym').checked = !!s.symbols;
     $('#genDesc').textContent = GEN_TEXT[s.style];
-    if (regen) $('#genOut').textContent = generatePassword(s);
+    $('#genOut').textContent = generatePassword(s);
     saveGenSettings(s);
   };
-  radios.forEach((r) => { r.onchange = () => sync(); });
+  radios.forEach((r) => { r.onchange = sync; });
   $('#genLen').oninput = (e) => { if (s.style === 'words') s.words = +e.target.value; else s.length = +e.target.value; sync(); };
   $('#genSym').onchange = (e) => { s.symbols = e.target.checked; sync(); };
-  $('#genAgain').onclick = () => sync();
-  $('#genGo').textContent = forEdit ? 'Use Password' : 'Copy';
+  $('#genAgain').onclick = sync;
+  $('#genGo').textContent = okLabel;
   sync();
-  dlg.returnValue = '';
-  dlg.showModal();
-  $('#genGo').focus();
-  return new Promise((resolve) => dlg.addEventListener('close', () => {
-    const pw = dlg.returnValue === 'ok' ? $('#genOut').textContent : null;
-    if (pw && !forEdit) copy(pw, true, 'Password');
-    resolve(forEdit ? pw : null);
-  }, { once: true }));
+  return (await ask($('#genDlg'), $('#genGo'))) === 'ok' ? $('#genOut').textContent : null;
 }
+// From the menu: copies it.
+async function generatorFlow() { copy(await chooseGenerated('Copy'), true, 'Password'); }

@@ -363,7 +363,8 @@ module.exports = async function mailTest({ app, win, js, wait, waitFor, shot, ch
     await js("[...document.querySelectorAll('#mailPlain .mail-link')].find(a => a.textContent.startsWith('http:')).click()");
     check('a plain http link is not opened, only offered to copy', await waitFor("document.getElementById('alert').open && /only opens https/.test(document.getElementById('alertBody').textContent)", 2000));
     await js("document.getElementById('alert').close()");
-    const codes = await js(`[findMailCode('Your code', 'Use 482 913 to sign in'), findMailCode('Order #48291367 shipped', 'Tracking 123456789'), findMailCode('Welcome', 'Thanks for joining in 2026'), findMailCode('Код за вход', 'Вашият код е 5521')]`);
+    const { findMailCode } = require('../mail/code');
+    const codes = [findMailCode('Your code', 'Use 482 913 to sign in'), findMailCode('Order #48291367 shipped', 'Tracking 123456789'), findMailCode('Welcome', 'Thanks for joining in 2026'), findMailCode('Код за вход', 'Вашият код е 5521')];
     check('codes are found in common wordings, not in order numbers or years', JSON.stringify(codes) === JSON.stringify(['482913', null, null, '5521']), JSON.stringify(codes));
     // the account shows its inbox
     await js(`setView('all'); select(${byName('Forum')}.id); true`);

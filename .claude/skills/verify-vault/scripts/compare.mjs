@@ -13,7 +13,9 @@ const plain = (s) =>
     .replace(/"exportedAt": "[^"]+"/, '"exportedAt": X')
     .replace(/vault-smoke-\d+/g, 'vault-smoke-N')
     .replace(/browser:saved \["[0-9a-f]{16}"/g, 'browser:saved ["REQUEST"')
-    .split('\n');
+    .replace(/<!--.*?-->/g, '') // what nobody sees: comments and empty lines of the page
+    .split('\n')
+    .filter((line) => line.trim());
 let different = 0;
 const say = (text) => different <= 20 && console.log(text);
 for (const f of files) {

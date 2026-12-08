@@ -1,65 +1,23 @@
 'use strict';
 /* Quick search panel (Ctrl+Shift+Space). Lists accounts; copying happens in the main process. */
 
-const $ = (s) => document.querySelector(s);
 const q = window.quick;
 const st = { items: [], results: [], sel: 0, locked: false, busy: false };
 
-function h(tag, props, ...kids) {
-  const el = document.createElement(tag);
-  for (const [k, v] of Object.entries(props || {})) {
-    if (v == null || v === false) continue;
-    if (k === 'class') el.className = v;
-    else if (k === 'style') el.style.cssText = v;
-    else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-    else el.setAttribute(k, v === true ? '' : v);
-  }
-  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : String(kid));
-  return el;
-}
-const svgUse = (id, cls) => {
-  const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-  if (cls) s.setAttribute('class', cls);
-  s.setAttribute('aria-hidden', 'true');
-  const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-  u.setAttribute('href', '#' + id);
-  s.append(u);
-  return s;
-};
-
-const TILE_COLORS = ['#0a6cff', '#5856d6', '#9b4dca', '#d6245a', '#d9352b', '#c25e00', '#1d8f47', '#11809a', '#3a5bd9', '#0f8a7a'];
 function tileColor(item) {
-  const brand = (item.logo && item.logo.color) || window.brandColor(item);
-  if (brand) return brand;
-  let x = 0;
-  for (const ch of String(item.title || item.website || '').trim().toLowerCase()) x = (x * 31 + ch.codePointAt(0)) >>> 0;
-  return TILE_COLORS[x % TILE_COLORS.length];
+  return (item.logo && item.logo.color) || window.brandColor(item) || hashColor(item.title || item.website || '');
 }
 function tile(item) {
   const lg = item.logo;
   if (lg && lg.src) return h('div', { class: 'tile logo' + (lg.size < 48 ? ' inset' : ''), style: `--tile:${lg.bg || '#ffffff'}`, 'aria-hidden': 'true' }, h('img', { src: lg.src, alt: '' }));
-  const name = (item.title || item.website || '?').trim();
-  const letter = (name.match(/[\p{L}\p{N}]/u) || ['?'])[0].toUpperCase();
-  return h('div', { class: 'tile', style: `--tile:${tileColor(item)}`, 'aria-hidden': 'true' }, letter);
+  return h('div', { class: 'tile', style: `--tile:${tileColor(item)}`, 'aria-hidden': 'true' }, letterOf(item.title || item.website || '?'));
 }
-const byTitle = (a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base', numeric: true });
-
 function search() {
-  const query = $('#qq').value.trim().toLowerCase();
-  if (!query) return st.items.slice().sort((a, b) => (b.favorite ? 1 : 0) - (a.favorite ? 1 : 0) || byTitle(a, b));
-  const terms = query.split(/\s+/);
-  const out = [];
-  for (const it of st.items) {
-    const title = it.title.toLowerCase();
-    const hay = [title, it.username, it.website].join('\n').toLowerCase();
-    if (!terms.every((t) => hay.includes(t))) continue;
-    let score = 3;
-    if (title.startsWith(query)) score = 0;
-    else if (title.split(/[\s.\-_@]+/).some((w) => w.startsWith(terms[0]))) score = 1;
-    else if (title.includes(terms[0])) score = 2;
-    out.push({ it, score });
-  }
-  return out.sort((a, b) => a.score - b.score || (b.it.favorite ? 1 : 0) - (a.it.favorite ? 1 : 0) || byTitle(a.it, b.it)).map((x) => x.it);
+  const query = $('#qq').value;
+  if (!query.trim()) return st.items.slice().sort((a, b) => favoritesFirst(a, b) || byTitle(a, b));
+  const score = searchFor(query);
+  return st.items.map((it) => ({ it, score: score(it.title, [it.title, it.username, it.website].join('\n')) })).filter((r) => r.score !== null)
+    .sort((a, b) => a.score - b.score || favoritesFirst(a.it, b.it) || byTitle(a.it, b.it)).map((r) => r.it);
 }
 
 function renderList() {
@@ -76,7 +34,7 @@ function renderList() {
         onmousemove: () => { if (st.sel !== i) { st.sel = i; paintSel(); } },
         onclick: () => act('password'),
       }, tile(it), h('div', { class: 'q-text' },
-        h('div', { class: 'q-title' }, it.title, it.favorite ? svgUse('i-star-fill', 'q-star') : null),
+        h('div', { class: 'q-title' }, it.title, it.favorite ? icon('i-star-fill', 'q-star') : null),
         h('div', { class: 'q-sub' }, it.username || (link ? link.host : '') || 'No user name')),
       h('div', { class: 'q-code', 'data-code': it.id }));
     }));
@@ -112,7 +70,7 @@ setInterval(() => { if (!document.hidden && !st.locked) refreshCode(); }, 1000);
 let statusTimer;
 function status(msg, ok) {
   const s = $('#qStatus');
-  s.replaceChildren(ok ? svgUse('i-check') : '', msg);
+  s.replaceChildren(ok ? icon('i-check') : '', msg);
   s.classList.toggle('show', !!msg);
   $('#qHints').classList.toggle('dim', !!msg);
   clearTimeout(statusTimer);

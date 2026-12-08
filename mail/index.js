@@ -16,7 +16,7 @@ const { mailTm, ALIAS_SERVICES, ServiceError, goneIsFine, slug, rand } = require
 const CF = require('./cloudflare');
 const IMAP = require('./imap');
 const createStore = require('./store');
-const { findMailCode } = require('../src/mailcode.js');
+const { findMailCode } = require('./code');
 
 const SERVICE_NAMES = { mailtm: 'mail.tm', simplelogin: 'SimpleLogin', addy: 'addy.io', relay: 'Firefox Relay', cloudflare: 'Cloudflare' };
 const MAX_TEXT = 1024 * 1024;

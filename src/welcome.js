@@ -1,5 +1,4 @@
 'use strict';
-// Loaded before app.js (which may ask for the tour right away); it uses app.js helpers only when called.
 // First run (no vault file yet): a short tour of what Vault does, then the Create Vault card.
 // People updating Vault already have a vault file, so they never see it.
 

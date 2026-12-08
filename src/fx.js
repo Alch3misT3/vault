@@ -80,14 +80,6 @@
   // ---------------- menus ----------------
   let openMenu = null;
   let lastOutside = null; // a click outside that closed a menu (so its own button doesn't reopen it)
-  const svgUse = (id, cls) => {
-    const s = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    s.setAttribute('class', cls); s.setAttribute('aria-hidden', 'true');
-    const u = document.createElementNS('http://www.w3.org/2000/svg', 'use');
-    u.setAttribute('href', '#' + id);
-    s.append(u);
-    return s;
-  };
 
   /**
    * Show a glass menu. items: [{ label, value, key, danger, checked, disabled } | 'sep'].
@@ -121,7 +113,7 @@
       b.setAttribute('role', 'checked' in it ? 'menuitemcheckbox' : 'menuitem');
       if ('checked' in it) b.setAttribute('aria-checked', String(!!it.checked));
       if (it.disabled) b.setAttribute('aria-disabled', 'true');
-      if (hasChecks) { const c = svgUse('i-check', 'mi-check'); c.style.visibility = it.checked ? 'visible' : 'hidden'; b.append(c); }
+      if (hasChecks) { const c = icon('i-check', 'mi-check'); c.style.visibility = it.checked ? 'visible' : 'hidden'; b.append(c); }
       const l = document.createElement('span'); l.className = 'mi-label'; l.textContent = it.label; b.append(l);
       if (it.key) { const k = document.createElement('span'); k.className = 'mi-key'; k.textContent = it.key; b.append(k); }
       b._item = it;

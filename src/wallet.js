@@ -5,43 +5,9 @@
 // own name ("Home", "Work 1", "Business Visa"); every field copies with a click, and the browser
 // extension fills them into checkout forms.
 
-const WALLET_FIELDS = {
-  card: [
-    { k: 'holder', label: 'Name on card', ph: 'As printed on the card' },
-    { k: 'number', label: 'Card number', ph: '1234 5678 9012 3456', secret: true, mono: true, numeric: true },
-    { k: 'exp', label: 'Expires', ph: 'MM/YY', mono: true },
-    { k: 'cvc', label: 'Security code', ph: 'CVC', secret: true, mono: true, numeric: true },
-  ],
-  address: [
-    { k: 'fullName', label: 'Full name', ph: 'First and last name' },
-    { k: 'company', label: 'Company', ph: 'Optional' },
-    { k: 'street', label: 'Street address', ph: 'Street and number' },
-    { k: 'street2', label: 'Apt, suite, floor', ph: 'Optional' },
-    { k: 'city', label: 'City' },
-    { k: 'region', label: 'State or region', ph: 'Optional' },
-    { k: 'postcode', label: 'Postcode' },
-    { k: 'country', label: 'Country' },
-    { k: 'phone', label: 'Phone' },
-    { k: 'email', label: 'Email' },
-  ],
-};
-const WALLET_KIND = { card: 'Card', address: 'Address' };
+const { FIELDS: WALLET_FIELDS, KIND: WALLET_KIND, digits, brand: cardBrand } = window.cards;
 
 // ---------- card helpers ----------
-const digits = (s) => String(s || '').replace(/\D/g, '');
-function cardBrand(num) {
-  const n = digits(num);
-  if (!n) return '';
-  if (/^4/.test(n)) return 'Visa';
-  if (/^(5[1-5]|2(2[2-9]|[3-6]\d|7[01]|720))/.test(n)) return 'Mastercard';
-  if (/^3[47]/.test(n)) return 'American Express';
-  if (/^(5018|5020|5038|56|57|58|6304|6759|676[1-3])/.test(n)) return 'Maestro';
-  if (/^6(011|5|4[4-9])/.test(n)) return 'Discover';
-  if (/^35(2[89]|[3-8])/.test(n)) return 'JCB';
-  if (/^3(0[0-5]|[689])/.test(n)) return 'Diners Club';
-  if (/^62/.test(n)) return 'UnionPay';
-  return 'Card';
-}
 const BRAND_COLOR = { Visa: '#1a3fa0', Mastercard: '#1f1f24', 'American Express': '#1d6fbf', Maestro: '#0d4f8c', Discover: '#c25e00', JCB: '#0b7a3e', 'Diners Club': '#2c4a7a', UnionPay: '#b3122e', Card: '#3a3f4b' };
 function luhnOk(num) {
   const n = digits(num);
@@ -59,14 +25,10 @@ function normExp(s) {
   return m[1].padStart(2, '0') + '/' + m[2].slice(-2);
 }
 function walletSummary(e) {
-  if (e.wtype === 'card') {
-    const b = cardBrand(e.number);
-    const l = digits(e.number).slice(-4);
-    return [b && l ? `${b} •••• ${l}` : 'No card number yet', e.exp].filter(Boolean).join(' · ');
-  }
+  if (e.wtype === 'card') return [window.cards.short(e.number) || 'No card number yet', e.exp].filter(Boolean).join(' · ');
   return [e.street, e.city].filter(Boolean).join(', ') || e.fullName || 'No address yet';
 }
-const walletColor = (e) => (e.wtype === 'card' ? BRAND_COLOR[cardBrand(e.number) || 'Card'] : '#0f8a7a');
+const walletColor = (e) => (e.wtype === 'card' ? BRAND_COLOR[cardBrand(e.number)] : '#0f8a7a');
 function addressText(e) {
   return [e.fullName, e.company, e.street, e.street2, [e.postcode, e.city].filter(Boolean).join(' '), e.region, e.country]
     .map((x) => String(x || '').trim()).filter(Boolean).join('\n');
@@ -107,10 +69,9 @@ function walletTile(it, big) {
 
 // ---------- detail ----------
 function payCard(e) {
-  const b = cardBrand(e.number) || 'Card';
   const l = digits(e.number).slice(-4);
   return h('div', { class: 'pay-card', style: `--card:${walletColor(e)}`, 'aria-hidden': 'true' },
-    h('div', { class: 'pay-top' }, h('span', { class: 'pay-chip' }), h('span', { class: 'pay-brand' }, b)),
+    h('div', { class: 'pay-top' }, h('span', { class: 'pay-chip' }), h('span', { class: 'pay-brand' }, cardBrand(e.number))),
     h('div', { class: 'pay-num' }, l ? '•••• •••• •••• ' + l : '•••• •••• •••• ••••'),
     h('div', { class: 'pay-bottom' }, h('span', {}, e.holder || e.name || ''), h('span', {}, e.exp || '')));
 }
@@ -121,11 +82,11 @@ function walletDetail(it) {
     h('button', { class: 'glass-btn glass danger-text', onclick: () => deleteWallet(it) }, 'Delete'),
     h('button', { class: 'glass-btn glass', onclick: () => walletEdit(it), title: 'Edit or rename (Ctrl+E)' }, 'Edit'));
   const hero = h('div', { class: 'hero' }, walletTile(it, true),
-    h('div', { class: 'hero-text' }, h('h1', {}, it.title), h('div', { class: 'hero-sub' }, e.wtype === 'card' ? (cardBrand(e.number) || 'Card') : 'Address')),
+    h('div', { class: 'hero-text' }, h('h1', {}, it.title), h('div', { class: 'hero-sub' }, e.wtype === 'card' ? cardBrand(e.number) : 'Address')),
     e.wtype === 'address' && addressText(e) ? h('button', { class: 'btn-primary', id: 'copyAddress', onclick: (ev) => copy(addressText(e), false, 'Address', ev.currentTarget, null) }, icon('i-copy'), 'Copy Address') : null);
   const rows = WALLET_FIELDS[e.wtype].map((f) => {
     const raw = e[f.k] || '';
-    if (!raw && (f.k === 'company' || f.k === 'street2' || f.k === 'region')) return null; // optional and empty: no row
+    if (!raw && f.optional) return null;
     const shown = f.k === 'number' && raw && state.reveal.has(it.id + ':number') ? groupDigits(raw) : raw;
     const row = valueRow({ label: f.label, value: shown, secret: !!f.secret, id: it.id + ':' + f.k, copyName: f.label });
     if (f.k === 'number' && raw) { // copy the digits only, whatever is shown

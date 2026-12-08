@@ -69,14 +69,25 @@
 
   // ---------- typing into the page's boxes the way a person would (works with React and the like) ----------
   let filling = false; // Vault is typing: its own focus moves don't open another menu
-  function setValue(el, v) {
-    const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+  function focusQuietly(el) {
     filling = true;
     setTimeout(() => { filling = false; }, 0);
     el.focus();
-    if (d && d.set) d.set.call(el, v); else el.value = v;
+  }
+  // Filled: back to the box the user chose, and its menu stays away until the box is clicked again.
+  function finishAt(el) {
+    focusQuietly(el);
+    dismissed = el;
+  }
+  function changed(el) {
     el.dispatchEvent(new Event('input', { bubbles: true }));
     el.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  function setValue(el, v) {
+    const d = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value');
+    focusQuietly(el);
+    if (d && d.set) d.set.call(el, v); else el.value = v;
+    changed(el);
   }
   function userBoxFor(el) {
     if (isUserBox(el)) return el;
@@ -90,19 +101,13 @@
     const pw = isPw(el) ? el : inputsIn(scope).find((i) => isPw(i) && pwKind(i, scope) === 'current') || inputsIn(scope).find(isPw);
     if (user && username) setValue(user, username);
     if (pw && password) setValue(pw, password);
-    filling = true;
-    (pw || user || el).focus();
-    setTimeout(() => { filling = false; }, 0);
-    dismissed = pw || user || el; // filled: the menu stays away until the box is clicked again
+    finishAt(pw || user || el);
   }
   function fillNewPassword(el, password) {
     const scope = scopeOf(el);
     const boxes = inputsIn(scope).filter((i) => isPw(i) && pwKind(i, scope) === 'new');
     for (const b of boxes.length ? boxes : [el]) setValue(b, password);
-    filling = true;
-    el.focus();
-    setTimeout(() => { filling = false; }, 0);
-    dismissed = el;
+    finishAt(el);
   }
 
   // ---------- checkout forms: cards and addresses ----------
@@ -167,55 +172,38 @@
       || (num != null && [...el.options].find((o) => /^\d+$/.test(o.text.trim()) && +o.text.trim() === num))
       || (want.length > 2 && [...el.options].find((o) => o.text.trim().toLowerCase().startsWith(want)));
     if (!opt) return false;
-    filling = true;
-    setTimeout(() => { filling = false; }, 0);
-    el.focus();
+    focusQuietly(el);
     el.value = opt.value;
-    el.dispatchEvent(new Event('input', { bubbles: true }));
-    el.dispatchEvent(new Event('change', { bubbles: true }));
+    changed(el);
     return true;
   }
   function fillCard(box, c) {
     const scope = scopeOf(box);
     const [mm, yy] = String(c.exp || '').split('/');
-    let n = 0;
+    const year = (el) => (yy && (el.maxLength === 4 || /yyyy/.test(words(el))) ? '20' + yy : yy);
+    const expiry = (el) => {
+      if (!mm || !yy) return '';
+      const ph = String(el.placeholder || '').toLowerCase();
+      const full = /yyyy/.test(ph) || /yyyy/.test(words(el));
+      return `${mm}${/\s\/\s/.test(ph) ? ' / ' : '/'}${full ? '20' : ''}${yy}`;
+    };
     for (const el of fieldsIn(scope)) {
       const role = cardRole(el, scope);
-      if (!role) continue;
-      let v = '';
-      if (role === 'number') v = c.number;
-      else if (role === 'cvc') v = c.cvc;
-      else if (role === 'holder') v = c.holder;
-      else if (role === 'month') v = mm;
-      else if (role === 'year') {
-        if (el.tagName === 'SELECT') { if (yy && (setField(el, '20' + yy) || setField(el, yy))) n++; continue; }
-        v = yy && (el.maxLength === 4 || /yyyy/.test(words(el))) ? '20' + yy : yy;
-      } else if (role === 'exp' && mm && yy) {
-        const ph = String(el.placeholder || '').toLowerCase();
-        const full = /yyyy/.test(ph) || /yyyy/.test(words(el));
-        v = `${mm}${/\s\/\s/.test(ph) ? ' / ' : '/'}${full ? '20' : ''}${yy}`;
-      }
-      if (setField(el, v)) n++;
+      if (role === 'year' && el.tagName === 'SELECT') { if (yy && !setField(el, '20' + yy)) setField(el, yy); }
+      else if (role) setField(el, role === 'month' ? mm : role === 'year' ? year(el) : role === 'exp' ? expiry(el) : c[role]); // number, cvc, holder
     }
-    filling = true; box.focus(); setTimeout(() => { filling = false; }, 0);
-    dismissed = box;
-    return n;
+    finishAt(box);
   }
   function fillAddress(box, a) {
     const scope = scopeOf(box);
     const parts = String(a.fullName || '').trim().split(/\s+/);
     const given = parts.length > 1 ? parts.slice(0, -1).join(' ') : parts[0] || '';
     const family = parts.length > 1 ? parts[parts.length - 1] : '';
-    let n = 0;
     for (const el of fieldsIn(scope)) {
       const role = addrRole(el);
-      if (!role) continue;
-      const v = role === 'given' ? given : role === 'family' ? family : a[role];
-      if (setField(el, v)) n++;
+      if (role) setField(el, role === 'given' ? given : role === 'family' ? family : a[role]);
     }
-    filling = true; box.focus(); setTimeout(() => { filling = false; }, 0);
-    dismissed = box;
-    return n;
+    finishAt(box);
   }
 
   // Apple-style strong password, e.g. "xkvbqe-Tmwz4h-pnrcdu": easy to read, ~71 bits.
@@ -355,73 +343,75 @@
     menu.rows.forEach((r, k) => r.el.setAttribute('aria-selected', String(k === menu.sel)));
     menu.rows[menu.sel].el.scrollIntoView({ block: 'nearest' });
   }
-  function row(glyph, color, title, sub, run, mono, fixed) {
+  // fixed rows stay while typing filters the others; run() answers 'keep' to leave the menu open
+  function row(glyph, color, title, sub, run, { mono = false, fixed = false } = {}) {
     const g = el('span', 'glyph', svg(glyph));
     g.style.setProperty('--g', color);
     const r = el('div', 'row', g, el('div', '', el('div', 'title' + (mono ? ' mono' : ''), title), sub ? el('div', 'sub', sub) : null));
     r.setAttribute('role', 'option');
-    return { el: r, run, fixed: !!fixed }; // fixed rows stay while typing filters the others
+    return { el: r, run, fixed };
+  }
+  const FIXED = { fixed: true };
+
+  // What a box is for: { wallet: 'card' | 'address' | null, pw: 'new' | 'current' | null, signup }
+  function purposeOf(box) {
+    const scope = scopeOf(box);
+    if (isPw(box)) { const pw = pwKind(box, scope); return { wallet: null, pw, signup: pw === 'new' }; }
+    const wallet = cardRole(box, scope) ? 'card' : addrRole(box) && addressForm(scope) && !scope.querySelector('input[type=password]') ? 'address' : null;
+    return { wallet, pw: null, signup: looksLikeSignup(scope) || inputsIn(scope).some((i) => isPw(i) && pwKind(i, scope) === 'new') };
+  }
+  const unlockRow = (why) => row('lock', '#6e6e73', 'Unlock Vault', why, () => send({ type: 'vault-unlock' }), FIXED);
+
+  // The parts of the menu: [section title | null, rows]
+  function walletParts(box, type, data) {
+    const card = type === 'card';
+    if (data.state === 'locked') return [[null, [unlockRow(card ? 'to see your cards' : 'to see your addresses')]]];
+    const list = (data.wallet || []).filter((w) => w.type === type);
+    if (!list.length) return [[null, [row('plus', '#8e8e93', card ? 'Add a card to Vault' : 'Add an address to Vault', 'Vault fills it here next time', () => send({ type: 'vault-show', what: 'wallet' }), FIXED)]]];
+    return [[card ? 'Cards' : 'Addresses', list.map((w) => row(card ? 'card' : 'home', card ? '#1a3fa0' : '#0f8a7a', w.name, w.summary, async () => {
+      const r = await send({ type: 'vault-wallet-fill', id: w.id });
+      if (r) (card ? fillCard : fillAddress)(box, r);
+    }))]];
+  }
+  function loginParts(box, { pw, signup }, data) {
+    if (pw === 'new') {
+      const pass = strongPassword();
+      return [['Strong password', [row('key', '#1d8f47', pass, 'Vault saves it when you sign up', () => fillNewPassword(box, pass), { mono: true, fixed: true })]]];
+    }
+    if (data.state === 'locked') return [[null, [unlockRow('to see your logins and email addresses')]]];
+    const logins = (data.logins || []).map((l) => row('user', '#0a6cff', l.username || 'No user name', l.title, async () => {
+      const r = await send({ type: 'vault-fill', id: l.id });
+      if (r && r.username != null) fillLogin(box, r.username, r.password);
+    }));
+    const emails = !pw && (signup || !logins.length) ? emailRows(box, data) : [];
+    return [['Logins for ' + data.site, logins], [signup ? 'Sign up with' : 'Email addresses', emails]].filter(([, rows]) => rows.length);
+  }
+  function emailRows(box, data) {
+    const priv = data.private || { modes: [] };
+    const made = priv.modes.map((m) => newAddressRow(box, m));
+    if (!made.length && priv.setup) made.push(row('plus', '#8e8e93', 'Throwaway address', 'Set up throwaway and hidden addresses in Vault', () => send({ type: 'vault-show', what: 'mail-setup' }), FIXED));
+    return [...made, ...(data.emails || []).map((a) => row('at', '#5856d6', a, 'Your email', () => { setValue(box, a); }))];
+  }
+  function newAddressRow(box, m) {
+    const rw = row('plus', '#0b8aa0', m.label, m.sub, async () => {
+      const sub = rw.el.querySelector('.sub');
+      rw.el.classList.add('busy');
+      sub.textContent = 'Making the address…';
+      const r = await send({ type: 'vault-new-address', mode: m.mode, service: m.service });
+      if (r && r.address) { setValue(box, r.address); cache = null; return 'done'; }
+      rw.el.classList.remove('busy');
+      sub.textContent = 'Couldn’t make one right now. Try again in Vault.';
+      return 'keep';
+    }, FIXED);
+    return rw;
   }
 
   async function openMenu(box) {
-    const scope = scopeOf(box);
-    const pw = isPw(box);
-    const kind = pw ? pwKind(box, scope) : null;
-    const signup = pw ? kind === 'new' : looksLikeSignup(scope) || inputsIn(scope).some((i) => isPw(i) && pwKind(i, scope) === 'new');
-    const wrole = pw ? null : cardRole(box, scope) ? 'card' : addrRole(box) && addressForm(scope) && !scope.querySelector('input[type=password]') ? 'address' : null;
+    const purpose = purposeOf(box);
     const data = await suggestions();
     if (focused() !== box || dismissed === box) return; // the user moved on, or pressed Esc meanwhile
     if (!data || (data.state !== 'ok' && data.state !== 'locked')) return closeMenu(); // not connected, or Vault isn't running
-    const parts = []; // [section title | null, rows]
-    if (wrole && data.state === 'locked') {
-      parts.push([null, [row('lock', '#6e6e73', 'Unlock Vault', wrole === 'card' ? 'to see your cards' : 'to see your addresses', () => send({ type: 'vault-unlock' }), false, true)]]);
-    } else if (wrole) {
-      const card = wrole === 'card';
-      const list = (data.wallet || []).filter((w) => w.type === wrole);
-      if (list.length) {
-        parts.push([card ? 'Cards' : 'Addresses', list.map((w) => row(card ? 'card' : 'home', card ? '#1a3fa0' : '#0f8a7a', w.name, w.summary, async () => {
-          const r = await send({ type: 'vault-wallet-fill', id: w.id });
-          if (r) (card ? fillCard : fillAddress)(box, r);
-        }))]);
-      } else {
-        parts.push([null, [row('plus', '#8e8e93', card ? 'Add a card to Vault' : 'Add an address to Vault', 'Vault fills it here next time', () => send({ type: 'vault-show', what: 'wallet' }), false, true)]]);
-      }
-    }
-    if (!wrole && pw && kind === 'new') {
-      const pass = strongPassword();
-      parts.push(['Strong password', [row('key', '#1d8f47', pass, 'Vault saves it when you sign up', () => fillNewPassword(box, pass), true, true)]]);
-    }
-    if (!wrole && data.state === 'locked' && !(pw && kind === 'new')) {
-      parts.push([null, [row('lock', '#6e6e73', 'Unlock Vault', 'to see your logins and email addresses', () => send({ type: 'vault-unlock' }), false, true)]]);
-    }
-    if (!wrole && data.state === 'ok') {
-      const logins = data.logins || [];
-      if (logins.length && !(pw && kind === 'new')) {
-        parts.push(['Logins for ' + data.site, logins.map((l) => row('user', '#0a6cff', l.username || 'No user name', l.title, async () => {
-          const r = await send({ type: 'vault-fill', id: l.id });
-          if (r && r.username != null) fillLogin(box, r.username, r.password);
-        }))]);
-      }
-      if (!pw && (signup || !logins.length)) {
-        const priv = data.private || { modes: [] };
-        const made = priv.modes.map((m) => {
-          const rw = row('plus', '#0b8aa0', m.label, m.sub, async () => {
-            rw.el.classList.add('busy');
-            rw.el.querySelector('.sub').textContent = 'Making the address…';
-            const r = await send({ type: 'vault-new-address', mode: m.mode, service: m.service });
-            if (r && r.address) { setValue(box, r.address); cache = null; closeMenu(); } else if (rw.el.isConnected) {
-              rw.el.classList.remove('busy');
-              rw.el.querySelector('.sub').textContent = 'Couldn’t make one right now. Try again in Vault.';
-            }
-            return 'keep';
-          }, false, true);
-          return rw;
-        });
-        if (!priv.modes.length && priv.setup) made.push(row('plus', '#8e8e93', 'Throwaway address', 'Set up throwaway and hidden addresses in Vault', () => send({ type: 'vault-show', what: 'mail-setup' }), false, true));
-        const own = (data.emails || []).map((a) => row('at', '#5856d6', a, 'Your email', () => { setValue(box, a); }));
-        if (made.length || own.length) parts.push([signup ? 'Sign up with' : 'Email addresses', [...made, ...own]]);
-      }
-    }
+    const parts = purpose.wallet ? walletParts(box, purpose.wallet, data) : loginParts(box, purpose, data);
     closeMenu();
     if (!parts.length) return;
     const { host, root } = makeHost();
@@ -618,7 +608,6 @@
     if (!TOP || !msg || typeof msg !== 'object') return;
     if (msg.type === 'vault-offer') showBanner(msg);
     if (msg.type === 'vault-saved' && banner && banner.done) banner.done(msg.title);
-    if (msg.type === 'vault-offer-gone') closeBanner();
   });
   // A new page: maybe the sign-in on the page before worked, and there's a login to offer.
   if (TOP) send({ type: 'vault-page' }).then((o) => { if (o && o.offer) showBanner(o.offer); });

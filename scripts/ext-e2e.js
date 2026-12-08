@@ -9,14 +9,17 @@
 //   Vault and signs in again; and checks that "Use Another Device" leaves the browser's own flow working.
 
 const { spawn } = require('child_process');
+const net = require('net');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const nh = require('../nativehost');
 
 const EDGE = process.env.VAULT_E2E_BROWSER || 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
-const DBG = 9333;
 const TEST_HOST = 'local.vault.app.smoke';
+
+// Another program on this PC may have any fixed port.
+const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const { port } = s.address(); s.close(() => r(port)); }); });
 
 module.exports = async function extE2E({ area, code, check, shotsDir, wait, master, pipe, hostExe, test, win, js, waitFor, relock }) {
   const srcDir = path.join(__dirname, '..', 'browser-extension');
@@ -42,6 +45,7 @@ module.exports = async function extE2E({ area, code, check, shotsDir, wait, mast
   const extId = nh.extensionId(path.join(extDir, 'manifest.json'));
   await nh.register({ dir: hostDir, exe: cmd, extId, name: TEST_HOST, browsers: 'edge' });
 
+  const DBG = await freePort();
   const pages = require('./ext-e2e-pages');
   const shop = await pages.prepare();
   const edge = spawn(EDGE, [

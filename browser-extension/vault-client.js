@@ -31,7 +31,7 @@ var VaultClient = (() => {
   const aesKey = (raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']);
 
   const store = {
-    get: () => chrome.storage.local.get(['clientId', 'key', 'vaultName']),
+    get: () => chrome.storage.local.get(['clientId', 'key']),
     set: (o) => chrome.storage.local.set(o),
     clear: () => chrome.storage.local.remove(['clientId', 'key']),
   };
@@ -84,7 +84,7 @@ var VaultClient = (() => {
       const id = nextId++;
       const timer = setTimeout(() => { waiting.delete(id); reject(offline('Vault didn’t answer')); }, timeoutMs);
       waiting.set(id, { resolve, reject, timer });
-      try { getPort().postMessage({ id, ...msg }); } catch (e) { clearTimeout(timer); waiting.delete(id); reject(offline()); }
+      try { getPort().postMessage({ id, ...msg }); } catch { clearTimeout(timer); waiting.delete(id); reject(offline()); }
     });
   }
 

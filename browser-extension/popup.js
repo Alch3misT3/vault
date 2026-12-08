@@ -34,6 +34,9 @@ function tile(it) {
   return t;
 }
 
+// Pages the browser keeps extensions out of (its own settings, the web store).
+const fillError = (err) => status(/Cannot access|cannot be scripted|Missing host/i.test(err.message) ? 'Vault can’t fill on this page' : err.message, 'warn');
+
 function show(id) { for (const s of ['vPair', 'vOffline', 'vLocked', 'vList']) $('#' + s).hidden = s !== id; }
 let statusTimer;
 function status(msg, kind) {
@@ -106,14 +109,14 @@ async function fillItem(it) {
     const res = await VaultClient.fill(tab, it);
     if (!res || !res.filled) return status('No login form found on this page', 'warn');
     window.close();
-  } catch (err) { status(/Cannot access|cannot be scripted|Missing host/i.test(err.message) ? 'Vault can’t fill on this page' : err.message, 'warn'); }
+  } catch (err) { fillError(err); }
 }
 async function fillChangeItem(it) {
   try {
     const res = await VaultClient.fillChange(tab, it);
     if (!res || !res.filled) return status('No password fields found on this page', 'warn');
     status(res.current && res.next ? 'Filled. Press the site’s save button.' : res.next ? 'New password filled. Press the site’s save button.' : 'Current password filled', 'ok');
-  } catch (err) { status(/Cannot access|cannot be scripted|Missing host/i.test(err.message) ? 'Vault can’t fill on this page' : err.message, 'warn'); }
+  } catch (err) { fillError(err); }
 }
 async function fillCodeItem(it) {
   try {

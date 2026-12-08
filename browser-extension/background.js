@@ -20,7 +20,7 @@ chrome.commands.onCommand.addListener(async (command, tab) => {
     if (r.locked || matches.length !== 1) { try { await chrome.action.openPopup(); } catch { badge(r.locked ? '🔒' : String(matches.length), '#0071e3'); } return; }
     const res = await VaultClient.fill(tab, matches[0]);
     badge(res && res.filled ? '✓' : '?', res && res.filled ? '#1d8f47' : '#c25e00');
-  } catch (err) {
+  } catch {
     try { await chrome.action.openPopup(); } catch { badge('!', '#d70015'); }
   }
 });
@@ -77,15 +77,17 @@ async function suggestFor(sender) {
   return { state: 'ok', site: r.site, logins: r.logins, emails: r.emails, private: r.private, wallet: r.wallet || [] };
 }
 
+const neverSites = async () => (await chrome.storage.local.get('never')).never || [];
+const clean = (username) => String(username || '').trim().slice(0, 256);
+
 async function captured(msg, sender) {
   const tabId = sender.tab.id;
   const url = pageUrl(sender);
   const { site, host } = urlBits(url);
   const password = typeof msg.password === 'string' ? msg.password.slice(0, 512) : '';
   if (!password || !site) return;
-  const never = (await chrome.storage.local.get('never')).never || [];
-  if (never.includes(site)) return;
-  let username = String(msg.username || '').trim().slice(0, 256);
+  if ((await neverSites()).includes(site)) return;
+  let username = clean(msg.username);
   if (!username) { // email on the page before, password on this one
     const st = (await mem.get('step:' + tabId))['step:' + tabId];
     if (st && st.site === site && Date.now() - st.at < 10 * 60 * 1000) username = st.username;
@@ -135,7 +137,7 @@ async function answer(msg, sender) {
   const cap = await getCap(tabId);
   if (!cap) return { error: 'gone' };
   if (msg.action === 'never') {
-    const never = (await chrome.storage.local.get('never')).never || [];
+    const never = await neverSites();
     if (!never.includes(cap.site)) await chrome.storage.local.set({ never: [...never, cap.site].slice(-500) });
   }
   if (msg.action !== 'save') { await dropCap(tabId); return { ok: true }; }
@@ -182,7 +184,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     'vault-show': () => vaultAsk('show', { what: msg.what === 'mail-setup' || msg.what === 'wallet' ? msg.what : undefined }),
     'vault-wallet-fill': async () => { const r = await vaultAsk('wallet-fill', { id: String(msg.id || ''), url }); return r && r.type ? r : null; },
     'vault-unlock': () => unlockThenSave(),
-    'vault-step-user': () => mem.set({ ['step:' + tabId]: { site: urlBits(url).site, username: String(msg.username || '').trim().slice(0, 256), at: Date.now() } }),
+    'vault-step-user': () => mem.set({ ['step:' + tabId]: { site: urlBits(url).site, username: clean(msg.username), at: Date.now() } }),
     'vault-captured': () => captured(msg, sender),
     'vault-form-gone': () => offerNow(tabId),
     'vault-page': () => (sender.frameId === 0 ? pageLoaded(sender) : null),

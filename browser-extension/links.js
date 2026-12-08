@@ -164,19 +164,7 @@ function bareHost(hostname) {
   return hostname.toLowerCase().replace(/^www\./, '');
 }
 
-function knownLogin(hostname) {
-  let h = bareHost(hostname);
-  // walk up subdomains: accounts.netflix.com -> netflix.com
-  while (h) {
-    if (LOGIN_PAGES[h]) return LOGIN_PAGES[h];
-    const i = h.indexOf('.');
-    if (i < 0 || h.indexOf('.', i + 1) < 0) break;
-    h = h.slice(i + 1);
-  }
-  return null;
-}
-
-// Looks a host up in one of the maps above, walking up subdomains (accounts.netflix.com -> netflix.com).
+// Looks a host up in one of these maps, walking up subdomains (accounts.netflix.com -> netflix.com).
 function lookUp(map, hostname) {
   let h = bareHost(hostname);
   while (h) {
@@ -215,14 +203,14 @@ function loginLink(item) {
     if (!u) return null;
     const typedPath = u.pathname !== '/' || u.search;
     if (typedPath) return { url: u.href, host: bareHost(u.hostname), known: false };
-    const known = knownLogin(u.hostname);
+    const known = lookUp(LOGIN_PAGES, u.hostname);
     return { url: known || u.origin + '/', host: bareHost(u.hostname), known: !!known };
   }
   const name = (item && item.title || '').trim().toLowerCase();
   if (!name) return null;
   const domain = NAMES[name] || (/^[a-z0-9-]+(\.[a-z0-9-]+)+$/.test(name) ? name : null);
   if (!domain) return null;
-  const known = knownLogin(domain);
+  const known = lookUp(LOGIN_PAGES, domain);
   return { url: known || 'https://' + domain + '/', host: bareHost(domain), known: !!known };
 }
 
@@ -243,14 +231,7 @@ const BRAND = {
 function brandColor(item) {
   const l = loginLink(item);
   if (!l) return null;
-  let h = l.host;
-  while (h) {
-    if (BRAND[h]) return BRAND[h];
-    const i = h.indexOf('.');
-    if (i < 0 || h.indexOf('.', i + 1) < 0) break;
-    h = h.slice(i + 1);
-  }
-  return null;
+  return lookUp(BRAND, l.host);
 }
 
 // Used by the window and, for browser matching, by the main process.

@@ -77,7 +77,7 @@ function payCard(e) {
 
 function walletDetail(it) {
   const e = it.wallet;
-  const bar = detailBar(barButton('Delete', () => deleteWallet(it), { cls: ' danger-text' }), barButton('Edit', () => walletEdit(it), { title: 'Edit or rename (Ctrl+E)' }));
+  const bar = detailBar(barButton('Delete', () => deleteWallet(it), { cls: ' danger-text' }), barButton('Edit', () => startEdit(it), { title: 'Edit or rename (Ctrl+E)' }));
   const hero = h('div', { class: 'hero' }, walletTile(it, true),
     h('div', { class: 'hero-text' }, h('h1', {}, it.title), h('div', { class: 'hero-sub' }, e.wtype === 'card' ? cardBrand(e.number) : 'Address')),
     e.wtype === 'address' && addressText(e) ? h('button', { class: 'btn-primary', id: 'copyAddress', onclick: (ev) => copy(addressText(e), false, 'Address', ev.currentTarget, null) }, icon('i-copy'), 'Copy Address') : null);
@@ -145,7 +145,7 @@ function walletEditView() {
   const notes = h('div', { class: 'group notes-edit' },
     h('textarea', { class: 'in', id: 'w-notes', placeholder: d.wtype === 'card' ? 'Notes, e.g. for subscriptions only' : 'Notes, e.g. delivery instructions', 'aria-label': 'Notes', oninput: (e) => { d.notes = e.target.value; } }, d.notes || ''));
   return editPane('w-done', hero, h('div', { class: 'group' }, ...rows), h('div', { class: 'section-label' }, 'Notes'), notes,
-    state.mode === 'wedit' ? deleteRow(d.wtype === 'card' ? 'Delete Card' : 'Delete Address', () => deleteWallet(current())) : null);
+    state.mode === 'wedit' ? deleteRow(d.wtype === 'card' ? 'Delete Card' : 'Delete Address', () => deleteWallet(asWalletItem(d))) : null);
 }
 
 async function walletSave() {
@@ -156,7 +156,7 @@ async function walletSave() {
     d.number = digits(d.number);
     d.exp = normExp(d.exp);
     if (d.number && !luhnOk(d.number)) return refuse('#w-number', 'That card number doesn’t look right. Check the digits.');
-    if (d.exp && !/^\d{2}\/\d{2}$/.test(d.exp)) return refuse('#w-exp', 'Write the expiry date as MM/YY');
+    if (d.exp && !/^(0[1-9]|1[0-2])\/\d{2}$/.test(d.exp)) return refuse('#w-exp', 'Write the expiry date as MM/YY');
   }
   d.notes = (d.notes || '').replace(/\s+$/, '');
   d.updatedAt = Date.now();
@@ -174,8 +174,8 @@ async function deleteWallet(it) {
   const e = it.wallet;
   if (!(await confirmAlert(`Delete “${it.title}”?`, `The ${e.wtype === 'card' ? 'card' : 'address'} goes from Vault for good. This can’t be undone.`, 'Delete', true))) return;
   if (!(await saveWallet(state.wallet.map((x) => x.wallet).filter((x) => x.id !== e.id)))) return;
-  endEdit();
-  state.selectedId = null;
+  if (state.draft && state.draft.id === e.id) endEdit();
+  if (state.selectedId === it.id) state.selectedId = null;
   render();
   toast('Deleted');
 }
@@ -187,7 +187,7 @@ function walletMenu(it) {
     e.wtype === 'address' && addressText(e) && { label: 'Copy Address', run: () => copy(addressText(e), false, 'Address') },
     ...WALLET_FIELDS[e.wtype].filter((f) => e[f.k]).map((f) => ({ label: 'Copy ' + f.label, run: () => copy(f.k === 'number' ? digits(e.number) : e[f.k], !!f.secret, f.label) })),
     'sep',
-    { label: 'Edit or Rename', run: () => { state.selectedId = it.id; walletEdit(it); } },
+    { label: 'Edit or Rename', run: () => startEdit(it) },
     { label: 'Delete…', danger: true, run: () => deleteWallet(it) }];
 }
 

@@ -14,8 +14,18 @@ function beginEdit(mode, draft) {
   state.draft = draft;
   state.draftBase = JSON.stringify(draft);
 }
+// The account changed elsewhere (a star, a password saved from the browser): no reason to ask "Discard changes?".
+function changeDraft(patch) {
+  Object.assign(state.draft, patch);
+  for (const k of Object.keys(patch)) if (patch[k] === undefined) delete state.draft[k];
+  state.draftBase = JSON.stringify(patched(JSON.parse(state.draftBase), patch));
+}
 function endEdit() { state.mode = 'view'; state.draft = null; state.draftBase = null; }
-const startEdit = (it) => kindOf(it).edit(it);
+async function startEdit(it) {
+  if (editing() && !(await cancelEdit())) return;
+  if (state.selectedId !== it.id) select(it.id);
+  kindOf(it).edit(it);
+}
 const deleteItem = (it) => kindOf(it).remove(it); // asks first
 const editing = () => state.mode !== 'view';
 const isDirty = () => editing() && JSON.stringify(state.draft) !== state.draftBase;

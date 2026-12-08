@@ -257,5 +257,5 @@ module.exports = async function walk(ctx) {
   fs.writeFileSync(path.join(out, 'opened.txt'), opened.join('\n'));
   d.finish();
   try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { /* Windows may still hold a file */ }
-  app.exit(failed ? 1 : 0);
+  app.exit(failed || d.errors.length ? 1 : 0);
 };

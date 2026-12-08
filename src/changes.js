@@ -62,13 +62,18 @@ async function saveQueue(q) {
   if (!r || !r.ok) toast('Couldn’t save the queue');
 }
 
-function startQueue() {
+async function startQueue() {
+  if (editing() && !(await cancelEdit())) return;
   const ids = toFix().sort(worstFirst).map((i) => i.id);
   if (!ids.length) { toast('Nothing to change'); return; }
   const q = { ids, pos: 0, done: [], skipped: [], startedAt: Date.now() };
   saveQueue(q).then(() => { skipResolved(); showQueueItem(); });
 }
-function continueQueue() { skipResolved(); showQueueItem(); }
+async function continueQueue() {
+  if (editing() && !(await cancelEdit())) return;
+  skipResolved();
+  showQueueItem();
+}
 
 // Accounts that no longer need a change (fixed meanwhile, deleted) are passed over.
 function skipResolved() {

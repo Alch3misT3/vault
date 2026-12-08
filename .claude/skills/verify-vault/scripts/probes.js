@@ -260,5 +260,6 @@ module.exports = async function probes(ctx) {
   } catch (e) { bad++; console.log('FAIL  the probes stopped  — ' + e.stack); }
   console.log(`\n${ran - bad}/${ran} probes passed`);
   try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { /* Windows may still hold a file */ }
-  app.exit(bad ? 1 : 0);
+  if (d.errors.length) console.log(`${d.errors.length} errors in the window`);
+  app.exit(bad || d.errors.length ? 1 : 0);
 };

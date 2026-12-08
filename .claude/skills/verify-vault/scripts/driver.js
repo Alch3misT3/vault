@@ -80,8 +80,9 @@ module.exports = function createDriver(ctx, outDir) {
   };
   const page = on(() => win);
   // Anything that goes wrong in a window counts, even when the screen looks fine.
+  const errors = [];
   app.on('web-contents-created', (_e, wc) => watch(wc));
-  const watch = (wc) => wc.on('console-message', (e) => { if (e.level === 'error' && !/Content Security Policy/.test(e.message)) console.log(`ERROR IN THE WINDOW  ${e.message}  (${String(e.sourceId).split('/').pop()}:${e.lineNumber})`); });
+  const watch = (wc) => wc.on('console-message', (e) => { if (e.level === 'error' && !/Content Security Policy/.test(e.message)) { errors.push(e.message); console.log(`ERROR IN THE WINDOW  ${e.message}  (${String(e.sourceId).split('/').pop()}:${e.lineNumber})`); } });
   watch(win.webContents);
 
   // ---- the same clock and random numbers in every page, also after Vault locks and starts over ----
@@ -235,5 +236,5 @@ module.exports = function createDriver(ctx, outDir) {
     await wait(400);
   }
 
-  return { page, on, wait, settle, pairBrowser, start, unlock, lock, importFile, snap, saveData, payload, finish, fixTime, calls, MASTER, opened, clipboard };
+  return { page, on, wait, settle, pairBrowser, start, unlock, lock, importFile, snap, saveData, payload, finish, fixTime, calls, errors, MASTER, opened, clipboard };
 };

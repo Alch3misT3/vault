@@ -70,8 +70,9 @@ function selectNeighbour(index) {
 async function updateItem(it, patch, msg) {
   const index = matches().findIndex((r) => r.it.id === it.id);
   if (!(await saveItems(state.items.map((x) => (x.id === it.id ? patched(it, patch) : x))))) return false;
-  endEdit();
-  if (!matches().some((r) => r.it.id === it.id)) selectNeighbour(index);
+  // Another account being edited stays as it is. This one: what changed is in the draft too, unless it was deleted.
+  if (state.draft && state.draft.id === it.id) { if (patch.deletedAt) endEdit(); else changeDraft(patch); }
+  if (state.selectedId === it.id && !matches().some((r) => r.it.id === it.id)) selectNeighbour(index);
   render();
   if (msg) toast(msg);
   return true;

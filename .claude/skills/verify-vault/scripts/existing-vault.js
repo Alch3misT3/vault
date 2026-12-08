@@ -85,6 +85,7 @@ module.exports = async function existingVault(ctx) {
       fs.writeFileSync(path.join(dir, 'changed', 'expected.json'), JSON.stringify({ madeBy: app.getVersion(), payload: now, mail: messages() }));
     }
   } catch (e) { check('the test stopped', false, e.stack); }
+  check('no errors in the window', !d.errors.length, d.errors.join(' | '));
   console.log(bad ? `\n${bad} checks failed` : '\nall checks passed');
   win.hide();
   try { fs.rmSync(app.getPath('userData'), { recursive: true, force: true }); } catch { /* Windows may still hold a file */ }

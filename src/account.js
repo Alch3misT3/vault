@@ -32,7 +32,7 @@ function accountMenu(it) {
     window.siteOfItem(it) && { label: it.pending ? 'Continue Password Change…' : 'Change Password…', run: () => changePassword(it) },
     'sep',
     { label: it.favorite ? 'Remove from Favorites' : 'Add to Favorites', key: 'Ctrl+D', run: () => toggleFavorite(it) },
-    { label: 'Edit', key: 'Ctrl+E', run: async () => { await select(it.id); startEdit(it); } },
+    { label: 'Edit', key: 'Ctrl+E', run: () => startEdit(it) },
     'sep',
     { label: 'Delete…', key: 'Del', danger: true, run: () => deleteItem(it) }];
 }
@@ -149,7 +149,7 @@ async function saveAccount() {
   d.fields = d.fields
     .filter((f) => (f.kind === 'otp' ? f.value.trim() : f.label.trim() || f.value))
     .map((f) => ({ ...f, label: f.label.trim() || 'Field', ...(f.kind === 'otp' ? { value: f.value.trim() } : {}) }));
-  const old = state.mode === 'edit' ? current() : null;
+  const old = state.mode === 'edit' ? findItem(d.id) : null;
   const passwordChanged = !old || old.password !== d.password;
   if (old) Object.assign(d, newPassword(old, d.password)); else d.pwChangedAt = Date.now();
   d.notes = d.notes.replace(/\s+$/, '');
@@ -195,7 +195,7 @@ function accountEditView() {
     h('div', { class: 'section-label' }, 'Notes'),
     h('div', { class: 'group notes-edit' },
       h('textarea', { class: 'in', placeholder: 'Notes', 'aria-label': 'Notes', oninput: (e) => { d.notes = e.target.value; }, spellcheck: 'true' }, d.notes)),
-    state.mode === 'edit' ? deleteRow('Delete Account', () => deleteItem(current())) : null);
+    state.mode === 'edit' ? deleteRow('Delete Account', () => deleteItem(findItem(d.id))) : null);
 }
 
 function passwordEditRow(d) {

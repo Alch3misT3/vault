@@ -57,11 +57,11 @@ api.onBrowserSave(async (reqId, req) => {
   const now = Date.now();
   const old = req.id ? live().find((x) => x.id === req.id) : null;
   if (req.id && !old) return reply({ error: 'missing' });
+  // (the site took a new password, so a change in progress is done)
+  const patch = old && { updatedAt: now, ...newPassword(old, req.password, now), pending: undefined, ...(!old.username && req.username ? { username: req.username } : {}) };
   let it;
-  if (old) {
-    it = patched(old, { updatedAt: now, ...newPassword(old, req.password, now), pending: undefined }); // the site took a new password, so a change is done
-    if (!old.username && req.username) it.username = req.username;
-  } else {
+  if (old) it = patched(old, patch);
+  else {
     const title = String(req.host || '').replace(/^(accounts?|login|signin|signup|auth|id|secure|my|sso|www)\.(?=[^.]+\.[^.]+)/, '');
     it = { ...blankAccount(), title, website: req.origin, username: req.username || '', password: req.password, pwChangedAt: now };
   }
@@ -70,9 +70,21 @@ api.onBrowserSave(async (reqId, req) => {
   if (addr && !it.mailAddr) it.mailAddr = { id: addr.id, mode: addr.mode, service: addr.service };
   if (!(await saveItems((old ? state.items.map((x) => (x.id === it.id ? it : x)) : [...state.items, it]).sort(byTitle)))) return reply({ error: 'save' });
   if (addr) mailApi('link', addr.id, it.id).then(loadMail);
-  if (state.mode === 'view') render();
+  if (old && state.draft && state.draft.id === old.id) updateOpenEdit(old, patch);
+  if (!editing()) render();
   toast(old ? `New password saved for ${it.title}` : `Saved ${it.title} from ${req.browser || 'the browser'}`);
   if (state.changeAwait && state.changeAwait.id === it.id) state.changeAwait = null;
   refreshBreaches();
   reply({ ok: true, id: it.id, title: it.title });
 });
+// The account is open for editing in Vault: "Done" must not bring the old password back. What the user typed stays.
+function updateOpenEdit(old, { password, pwChangedAt, history, username, ...rest }) {
+  const d = state.draft;
+  changeDraft({
+    ...rest,
+    ...(password && d.password === old.password ? { password, pwChangedAt, ...(history ? { history } : {}) } : {}),
+    ...(username && !d.username ? { username } : {}),
+  });
+  $('#f-pw').value = d.password;
+  $('#f-user').value = d.username;
+}

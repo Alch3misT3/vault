@@ -332,6 +332,11 @@ async function mailSetupFlow(pane) {
   renderMailSetup();
   if (!dlg.open) dlg.showModal();
 }
+function mailSetupChanged(st) {
+  mail.st = st;
+  renderMailSetup();
+  if (editing()) renderList(); else render(); // the Mail tab comes and goes with it
+}
 function renderMailSetup() {
   const s = mail.st;
   const box = $('#mailSetup');
@@ -353,7 +358,7 @@ function tempPane(s) {
       h('span', {}, s.temp.on ? 'On' : 'Off'),
       h('button', { type: 'button', class: s.temp.on ? 'btn-secondary' : 'btn-primary', id: 'tempToggle', onclick: async () => {
         const r = await mailApi('set-temp', !s.temp.on);
-        if (r && !r.error) { mail.st = r; renderMailSetup(); toast(r.temp.on ? 'One-time inboxes on' : 'One-time inboxes off'); }
+        if (r && !r.error) { mailSetupChanged(r); toast(r.temp.on ? 'One-time inboxes on' : 'One-time inboxes off'); }
       } }, s.temp.on ? 'Turn Off' : 'Turn On')),
     h('a', { href: '#', class: 'mail-credit', onclick: (e) => { e.preventDefault(); openLink('https://mail.tm'); } }, 'Inboxes by mail.tm'),
   ];
@@ -364,7 +369,7 @@ function aliasPane(s) {
     const [name, help, url] = KEY_HELP[k];
     return h('div', { class: 'svc' },
       h('div', { class: 'svc-head' }, h('strong', {}, name), h('span', { class: v.on ? 'svc-on' : 'svc-off' }, v.on ? 'Connected' + (v.account ? ' · ' + v.account : '') : 'Not connected')),
-      v.on ? h('button', { type: 'button', class: 'btn-plain danger-text', onclick: async () => { const r = await mailApi('alias-key', k, null); if (r && !r.error) { mail.st = r; renderMailSetup(); } } }, 'Disconnect')
+      v.on ? h('button', { type: 'button', class: 'btn-plain danger-text', onclick: async () => { const r = await mailApi('alias-key', k, null); if (r && !r.error) { mailSetupChanged(r); } } }, 'Disconnect')
         : h('div', { class: 'svc-key' },
           h('input', { class: 'alert-input', type: 'password', id: 'key-' + k, placeholder: name + ' API key', 'aria-label': name + ' API key', autocomplete: 'off', spellcheck: 'false' }),
           h('button', { type: 'button', class: 'btn-primary small', id: 'keyGo-' + k, onclick: async (e) => {
@@ -374,7 +379,7 @@ function aliasPane(s) {
             btn.disabled = false;
             input.value = '';
             if (!r || r.error) { setStatus('aliasStatus', mailError(r && r.error)); return; }
-            mail.st = r; renderMailSetup(); toast(name + ' connected');
+            mailSetupChanged(r); toast(name + ' connected');
           } }, 'Connect')),
       v.on ? null : h('span', { class: 'svc-help' }, help + ' ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); openLink(url); } }, 'Open')));
   });
@@ -383,7 +388,7 @@ function aliasPane(s) {
     h('div', { class: 'svc-head' }, h('strong', {}, 'Mailbox your aliases forward to'), h('span', { class: im ? 'svc-on' : 'svc-off' }, im ? im.user : 'Not set')),
     h('p', {}, 'Vault reads only the mail sent to its aliases, read-only, over a secure connection. Best: a separate mailbox just for aliases.'),
     h('p', { class: 'svc-help' }, 'Works: Gmail, Yahoo, iCloud Mail and Fastmail with an app password; GMX and Zoho after you turn on IMAP. Doesn’t work: Outlook.com and Hotmail (need Microsoft’s own sign-in), Proton Mail (only through its paid Bridge app), Tuta (no IMAP).'),
-    im ? h('button', { type: 'button', class: 'btn-plain danger-text', onclick: async () => { const r = await mailApi('mailbox', null); if (r && !r.error) { mail.st = r; renderMailSetup(); } } }, 'Remove Mailbox')
+    im ? h('button', { type: 'button', class: 'btn-plain danger-text', onclick: async () => { const r = await mailApi('mailbox', null); if (r && !r.error) { mailSetupChanged(r); } } }, 'Remove Mailbox')
       : h('div', { class: 'imap-form' },
         h('select', { class: 'alert-input', id: 'imapPreset', 'aria-label': 'Mail provider', onchange: (e) => { const p = IMAP_PRESETS.find((x) => x[0] === e.target.value); $('#imapHost').value = p ? p[2] : ''; } },
           IMAP_PRESETS.map(([k, n]) => h('option', { value: k }, n))),
@@ -397,7 +402,7 @@ function aliasPane(s) {
           const b = document.getElementById('imapGo'); if (b) b.disabled = false;
           $('#imapPass').value = '';
           if (!r || r.error) { setStatus('aliasStatus', r && r.error === 'auth' ? 'The mailbox refused the user name or password. Most providers need an app password, not your normal one.' : mailError(r && r.error)); return; }
-          mail.st = r; renderMailSetup(); toast('Mailbox connected (read-only)');
+          mailSetupChanged(r); toast('Mailbox connected (read-only)');
         } }, 'Connect and Test')));
   return [h('p', {}, 'A hidden address from your own SimpleLogin, addy.io or Firefox Relay account, with the site’s name as its note. You can switch it off or delete it from Vault.'), ...svc, mailbox, statusLine('aliasStatus')];
 }
@@ -424,7 +429,7 @@ function domainPane(s) {
           setStatus('cfStatus', 'Removing…', true);
           const r = await mailApi('cf-remove');
           if (!r || r.error) { setStatus('cfStatus', mailError(r && r.error)); return; }
-          mail.st = r; renderMailSetup(); toast('Worker removed');
+          mailSetupChanged(r); toast('Worker removed');
         } }, 'Remove…')),
     ];
   }
@@ -471,8 +476,7 @@ async function cfDeploy({ zoneId }) {
   const r = await mailApi('cf-deploy', { zoneId, copies, dest });
   document.querySelectorAll('#mailSetup button').forEach((b) => { b.disabled = false; });
   if (!r || r.error) { setStatus('cfStatus', mailError(r && r.error)); return; }
-  mail.st = r;
-  renderMailSetup();
+  mailSetupChanged(r);
   runCfTest();
 }
 async function runCfTest() {
